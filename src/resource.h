@@ -4,9 +4,24 @@
 #define IDI_APP           1
 
 /* The manager window's class: IDD_MAIN's in app.rc, the one the program registers and finds. */
+#ifdef STUDIO_PREVIEW
+#define APP_WINDOW_CLASS_NAME "ClaudeStudioPortable"
+#else
 #define APP_WINDOW_CLASS_NAME "ClaudeDesktopProfilesManagerMain"
+#endif
+#define IDC_TRY_PICKER 1820
 #define APP_WINDOW_CLASS      L"" APP_WINDOW_CLASS_NAME
 
+#define IDD_DESIGN 106
+#define IDC_STUDIO 1115
+#define IDD_PICKER 105
+#define IDC_DESTINATIONS 1800
+#define IDC_KEYS 1805
+#define IDC_PROMPT 1801
+#define IDC_HEADING 1802
+#define IDC_PREV_PAGE 1803
+#define IDC_NEXT_PAGE 1804
+#define IDC_TILE 1810
 #define IDD_MAIN          100
 #define IDD_PROFILE       101
 #define IDD_UNINSTALL     102
@@ -47,6 +62,12 @@
 #define IDC_T_TITLE       1501
 
 /* profile dialog */
+#define IDC_SWATCH 1140
+#define IDC_P_TINT 1110
+#define IDC_P_MODE 1111
+#define IDC_P_LETTER 1112
+#define IDC_P_IMAGE 1113
+#define IDC_P_SMALL 1114
 #define IDC_P_NAME        1100
 #define IDC_P_COLOR       1101
 #define IDC_P_PREVIEW     1102

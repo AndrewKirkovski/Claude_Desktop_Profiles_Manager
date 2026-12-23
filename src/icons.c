@@ -14,12 +14,13 @@
 #include "app.h"
 #include "resource.h"
 #include <math.h>
+#include <objbase.h>
 #include <string.h>
 
 #define MAX_ICON_SIZE        256
 #define MIN_ICON_SIZE        8
 #define MIN_BADGE_SIZE       4
-#define MIN_LETTER_SIZE      24   /* a smaller badge has no room for a legible initial */
+#define MIN_LETTER_SIZE      16   /* a smaller badge has no room for a legible initial */
 #define TRAY_LIGHTEN_PERCENT 35   /* on a dark taskbar the darker colors of the palette fade into it */
 #define WHITE                RGB(255, 255, 255)
 
@@ -182,6 +183,7 @@ static double Clamp01(double value) { return value < 0.0 ? 0.0 : (value > 1.0 ? 
 #define GLYPH_CACHE  8   /* initials kept: every list refresh draws the profiles' again */
 
 typedef struct Glyph {
+    double shiftX, shiftY;
     WCHAR  letter;
     int    width, height;   /* the ink box, in canvas pixels */
     DWORD *sum;             /* (width + 1) x (height + 1) */
@@ -249,6 +251,15 @@ static BOOL RasterizeLetter(WCHAR letter, Glyph *glyph)
                     row += (pixels[(top + y) * canvas + left + x] >> 8) & 0xFF;
                     glyph->sum[(y + 1) * stride + x + 1] = glyph->sum[y * stride + x + 1] + row;
                 }
+            }
+            {
+                double area = glyph->sum[glyph->height * stride + glyph->width], sx = 0, sy = 0;
+                for (y=0; y<glyph->height; ++y) for (x=0; x<glyph->width; ++x) {
+                    double ink = (pixels[(top+y)*canvas+left+x] >> 8) & 255;
+                    sx += (x+.5) * ink; sy += (y+.5) * ink;
+                }
+                glyph->shiftX = area ? .4*(glyph->width*.5-sx/area) : 0;
+                glyph->shiftY = area ? .4*(glyph->height*.5-sy/area) : 0;
             }
             glyph->letter = letter;
             ok = TRUE;
@@ -323,6 +334,8 @@ static void DrawLetter(DWORD *pixels, int size, double centerX, double centerY, 
     if (!glyph->sum) return;
     scale = (radius * 2.0 * LETTER_HEIGHT_SHARE) / glyph->height;   /* output pixels per canvas pixel */
     if (glyph->width * scale > radius * 2.0 * LETTER_MAX_WIDTH_SHARE) scale = (radius * 2.0 * LETTER_MAX_WIDTH_SHARE) / glyph->width;
+    centerX += glyph->shiftX * scale;
+    centerY += glyph->shiftY * scale;
     inverse = 1.0 / scale;
     half = (glyph->width > glyph->height ? glyph->width : glyph->height) * scale / 2.0 + 1.0;
     left = (int)floor(centerX - half);
@@ -375,14 +388,61 @@ static void DrawDisc(DWORD *pixels, int size, double centerX, double centerY, do
     }
 }
 
-static void DrawBadge(DWORD *pixels, int size, COLORREF color, const Glyph *glyph)
+/* The badge uses a rounded square. At small sizes, integrate premultiplied samples. */
+static void DrawTile(DWORD *pixels, int size, COLORREF color, const Glyph *glyph, const DWORD *image,const Design *style)
 {
-    double diameter = size >= LARGE_ICON_SIZE ? size * BADGE_SHARE : size * SMALL_ICON_BADGE_SHARE;
-    double radius = diameter / 2.0, centerX = size - radius, centerY = size - radius;
-    double ring = size >= LARGE_ICON_SIZE ? size / BADGE_RING_DIVISOR : 1.0;
+    const int *params=style->v;
+    BOOL custom=params[D_EXTENT]>=25 && params[D_EXTENT]<=70;
+    int side=max(3,(size*(custom?params[D_EXTENT]:55)+50)/100), offset=size-side,x,y;
+    double half=side/2.0, rim=custom && !params[D_RIM]?0:min(half*.45,max(1.0,side*.064));
+    BOOL circle=custom && params[D_BADGE]==1;
+    if(custom && params[D_SHADOW]){
+        double blur=max(1.,side*.12);
+        int start=max(0,offset-(int)ceil(blur*3));
+        for(y=start;y<size;y++)for(x=start;x<size;x++){
+            double dx=fabs(x+.5-offset-half),dy=fabs(y+.5-offset-half-side*.04);
+            double distance=circle?sqrt(dx*dx+dy*dy):sqrt(sqrt(dx*dx*dx*dx+dy*dy*dy*dy));
+            double gap=max(0.,distance-half);
+            /* Clip the shadow to the underlying icon, keeping its corners clear. */
+            if ((pixels[y*size+x] >> 24) == 255)
+                BlendOver(&pixels[y*size+x],RGB(6,12,24),.36*exp(-gap*gap/(2*blur*blur)));
+        }
+    }
+    for (y = 0; y < side; ++y) for (x = 0; x < side; ++x) {
+        double dx=fabs(x+.5-half),dy=fabs(y+.5-half);
+        double edge=half-(circle?sqrt(dx*dx+dy*dy):sqrt(sqrt(dx*dx*dx*dx+dy*dy*dy*dy)));
+        DWORD *pixel = &pixels[(y+offset)*size+x+offset];
+        if(rim>0)BlendOver(pixel, WHITE, Clamp01(edge+.5));
+        BlendOver(pixel, color, Clamp01(edge+.5-rim));
+        if (image && edge >= rim) {
+            int inset = (int)ceil(rim), extent = side - 2*inset;
+            int u, v, count = 0, red = 0, green = 0, blue = 0, a = 0;
+            if (extent <= 0 || x < inset || y < inset || x >= side-inset || y >= side-inset) continue;
+            for (v=(y-inset)*ART_SIDE/extent; v<((y-inset+1)*ART_SIDE+extent-1)/extent; ++v)
+                for (u=(x-inset)*ART_SIDE/extent; u<((x-inset+1)*ART_SIDE+extent-1)/extent; ++u) {
+                    DWORD c = image[v*ART_SIDE+u];
+                    red += (c>>16)&255; green += (c>>8)&255; blue += c&255; a += c>>24; ++count;
+                }
+            if (a && count) BlendOver(pixel, RGB(red*255/a,green*255/a,blue*255/a), a/(255.*count)*Clamp01(edge+.5-rim));
+        }
+    }
+    if (!image && size >= MIN_LETTER_SIZE)
+        DrawLetter(pixels, size, offset+half, offset+half, half-rim, glyph);
+}
 
-    DrawDisc(pixels, size, centerX, centerY, radius, ring, color);
-    if (size >= MIN_LETTER_SIZE) DrawLetter(pixels, size, centerX, centerY, radius - ring, glyph);
+static void Recolor(DWORD *pixels, int size, COLORREF color)
+{
+    int i;
+    for (i=0; i<size*size; ++i) {
+        DWORD c = pixels[i];
+        /* The white rays fade into orange. Use chroma to retain their antialiased edge. */
+        int red = (c>>16)&255, blue = c&255;
+        double white = Clamp01(1. - (red-blue)/116.);
+        pixels[i] = (c & 0xff000000u) |
+            ((DWORD)(GetRValue(color)+(255-GetRValue(color))*white+.5)<<16) |
+            ((DWORD)(GetGValue(color)+(255-GetGValue(color))*white+.5)<<8) |
+            (DWORD)(GetBValue(color)+(255-GetBValue(color))*white+.5);
+    }
 }
 
 /* The exe the Claude artwork is read from: the package's, or the current
@@ -396,12 +456,51 @@ static BOOL ClaudeArtExe(const ClaudePackage *pkg, WCHAR *exe, size_t cch)
     return Claude_FindPackage(&current) && SUCCEEDED(StringCchCopyW(exe, cch, current.exe));
 }
 
+static void DecorateIcon(const Profile *profile,int size,DWORD *pixels,const Glyph *glyph,BOOL claude)
+{
+    if (profile->art.tint && claude) Recolor(pixels, size, PaletteColor(profile->color));
+    if (profile->art.mode != 1) {
+        IconData saved;
+        const DWORD *image = NULL;
+        if (profile->art.mode == 2) {
+            if (profile->draftPixels) image = profile->draftPixels;
+            else if (Art_Read(profile->folder, &saved) && saved.spec.image == profile->art.image) image = saved.pixels;
+        }
+        {
+            int bg=profile->art.design.v[D_ACCENT];
+            COLORREF tile=profile->art.tint ? RGB(32,34,48) : PaletteColor(profile->color);
+            if(profile->art.mode==0 && bg>=1 && bg<=PALETTE_SIZE)tile=PaletteColor(bg-1);
+            DrawTile(pixels,size,tile,glyph,image,&profile->art.design);
+        }
+    }
+}
+
 /* The profile's icon at size x size: the artwork of `artExe` (NULL: the
  * manager's own) with the badge. FALSE when that artwork cannot be read. */
 static BOOL RenderProfileIcon(const WCHAR *artExe, const Profile *profile, int size, DWORD *pixels, const Glyph *glyph)
 {
+    if (profile->art.mode == 3) {
+        DWORD *source=NULL;
+        BYTE *mask=Alloc(ART_SIDE*ART_SIDE);
+        const int *values=profile->art.design.v;
+        const DWORD *image=profile->draftPixels;
+        IconData *saved=NULL;
+        if (!mask || !Design_Valid(&profile->art.design)) { Free(mask); return FALSE; }
+        if (values[D_STYLE]==0 && artExe) {
+            source=Alloc(128*128*sizeof(DWORD));
+            if (source && !TakeIconPixels(ExtractSizedIcon(artExe,128),128,source)) {Free(source); source=NULL;}
+        }
+        if (!image && profile->art.image) {
+            saved=Alloc(sizeof *saved);
+            if(saved && Art_Read(profile->folder,saved) && saved->spec.image==profile->art.image) image=saved->pixels;
+        }
+        Icons_Mask(values[D_LETTER]?(WCHAR)values[D_LETTER]:Icons_ProfileInitial(profile->name),mask);
+        Design_Render(&profile->art.design,size,pixels,source,image,mask);
+        Free(saved); Free(mask); Free(source);
+        return TRUE;
+    }
     if (!TakeIconPixels(artExe ? ExtractSizedIcon(artExe, size) : ManagerIcon(size), size, pixels)) return FALSE;
-    DrawBadge(pixels, size, PaletteColor(profile->color), glyph);
+    DecorateIcon(profile,size,pixels,glyph,artExe!=NULL);
     return TRUE;
 }
 
@@ -469,7 +568,7 @@ static BOOL SaveIconFile(const WCHAR *path, const BYTE *data, DWORD bytes, DWORD
 /* Every size of the profile's icon, drawn on `artExe`'s artwork (NULL: the
  * manager's), in one .ico. FALSE when the artwork cannot be read at a size:
  * the file is then not written. */
-static BOOL WriteIconFile(const WCHAR *path, const WCHAR *artExe, const Profile *profile)
+static BOOL WriteIconFile(const WCHAR *path, const WCHAR *artExe, const Profile *profile, BOOL cache)
 {
     const int count = ARRAYSIZE(kIcoSizes);
     const size_t headerBytes = ICONDIR_BYTES + ICONDIRENTRY_BYTES * (size_t)count;
@@ -479,7 +578,7 @@ static BOOL WriteIconFile(const WCHAR *path, const WCHAR *artExe, const Profile 
     BOOL ok = FALSE;
     int i, x, y;
     Glyph glyph;
-    WCHAR letter = Icons_ProfileInitial(profile->name);
+    WCHAR letter = profile->art.letter ? profile->art.letter : Icons_ProfileInitial(profile->name);
 
     ZeroMemory(&glyph, sizeof glyph);
     for (i = 0; i < count; i++) total += IcoImageBytes(kIcoSizes[i]);
@@ -532,7 +631,7 @@ static BOOL WriteIconFile(const WCHAR *path, const WCHAR *artExe, const Profile 
     }
 
     /* Made by another process meanwhile: the same name is the same image. */
-    ok = SaveIconFile(path, file, (DWORD)total, &error) || Util_FileExists(path);
+    ok = SaveIconFile(path, file, (DWORD)total, &error) || (cache && Util_FileExists(path));
     if (!ok && FirstIconFailure()) Util_Log(L"could not write icon %s (error %lu)", path, error);
 done:
     Free(glyph.sum);
@@ -553,14 +652,22 @@ static BOOL IconsDir(WCHAR *out, size_t cch)
 /* The file name encodes what the icon shows (name, color, whether it is drawn
  * on the Claude artwork, and the drawing's revision), so a change produces a
  * new file and Explorer's icon cache cannot serve a stale image. */
-#define ICON_REVISION 4
+static DWORD DesignKey(const Profile *p)
+{
+    DWORD h=2166136261u;
+    int i;
+    if(p->art.mode!=3 && !p->art.design.v[D_EXTENT])return 0;
+    for(i=0;i<D_COUNT;i++) h=(h^(DWORD)p->art.design.v[i])*16777619u;
+    return h;
+}
+#define ICON_REVISION 6
 static BOOL IconFilePath(const WCHAR *directory, const Profile *profile, BOOL claudeArt, WCHAR *out, size_t cch)
 {
-    WCHAR style[LABEL_CCH + 16];
-    StringCchPrintfW(style, ARRAYSIZE(style), L"%s|%d|%c|%d", profile->name, profile->color, claudeArt ? L'c' : L'x', ICON_REVISION);
+    WCHAR style[LABEL_CCH + 64];
+    StringCchPrintfW(style, ARRAYSIZE(style), L"%08lX|%d|%d|%d|%s|%d|%c|%d", profile->art.image, profile->art.mode, profile->art.tint, profile->art.letter, profile->name, profile->color, claudeArt ? L'c' : L'x', ICON_REVISION);
     return SUCCEEDED(StringCchPrintfW(out, cch, L"%s\\%08lX-%08lX" ICON_EXTENSION, directory,
                                       (unsigned long)Core_HashIgnoringCase(profile->folder),
-                                      (unsigned long)Core_HashIgnoringCase(style)));
+                                      (unsigned long)(Core_HashIgnoringCase(style)^DesignKey(profile))));
 }
 
 /* Every icon file of the profile, whatever it shows; with `temporaries`, the
@@ -625,11 +732,11 @@ BOOL Icons_Ensure(const ClaudePackage *pkg, const Profile *profile, WCHAR *out, 
     if (!IconsDir(directory, ARRAYSIZE(directory)) || !IconFilePath(directory, profile, claudeArt, out, cch)) return FALSE;
     if (Util_FileExists(out)) return TRUE;
     if (!Util_EnsureDir(directory)) return FALSE;
-    if (!claudeArt) return WriteIconFile(out, NULL, profile);
-    if (ClaudeArtExe(pkg, artExe, ARRAYSIZE(artExe)) && WriteIconFile(out, artExe, profile)) return TRUE;
+    if (!claudeArt) return WriteIconFile(out, NULL, profile, TRUE);
+    if (ClaudeArtExe(pkg, artExe, ARRAYSIZE(artExe)) && WriteIconFile(out, artExe, profile, TRUE)) return TRUE;
     /* Claude's artwork could not be read: the manager's, under its own name,
      * so that Icons_IsStale offers Claude's again later. */
-    return IconFilePath(directory, profile, FALSE, out, cch) && (Util_FileExists(out) || WriteIconFile(out, NULL, profile));
+    return IconFilePath(directory, profile, FALSE, out, cch) && (Util_FileExists(out) || WriteIconFile(out, NULL, profile, TRUE));
 }
 
 static HICON PixelsToIcon(const DWORD *pixels, int size)
@@ -672,7 +779,7 @@ HICON Icons_Create(const ClaudePackage *pkg, const Profile *profile, int size)
     DWORD *pixels;
     HICON icon = NULL;
     Glyph glyph;
-    WCHAR letter = Icons_ProfileInitial(profile->name);
+    WCHAR letter = profile->art.letter ? profile->art.letter : Icons_ProfileInitial(profile->name);
     if (size < MIN_ICON_SIZE || size > MAX_ICON_SIZE) return NULL;
     pixels = (DWORD *)Alloc((size_t)size * size * sizeof(DWORD));
     if (!pixels) return NULL;
@@ -684,6 +791,155 @@ HICON Icons_Create(const ClaudePackage *pkg, const Profile *profile, int size)
     Free(glyph.sum);
     Free(pixels);
     return icon;
+}
+
+/* One worker per open editor, only while dirty. The queued snapshot never
+ * points into the modal dialog. A worker owns the final release if the user
+ * closes the editor during extraction. Messages carry no handles or pointers. */
+struct IconPreview {
+    SRWLOCK lock;
+    HWND target;
+    ClaudePackage pkg;
+    Profile pending;
+    DWORD draft[ART_SIDE*ART_SIDE];
+    int size, cachedSize;
+    DWORD *source;
+    BOOL claude, running, dirty, closed;
+    HICON ready, displayed;
+};
+
+IconPreview *Preview_New(HWND target,const ClaudePackage *pkg)
+{
+    IconPreview *p=Alloc(sizeof *p);
+    if(p){p->target=target;p->pkg=*pkg;}
+    return p;
+}
+
+static void FreePreview(IconPreview *p)
+{
+    Free(p->source);
+    Free(p);
+}
+
+/* The package snapshot belongs to this editor. Re-extract only on DPI change. */
+static HICON PreviewRender(IconPreview *p,const Profile *sample,int size)
+{
+    WCHAR exe[MAX_PATH],letter;
+    Glyph glyph={0};
+    HICON result;
+    size_t bytes=(size_t)size*size*sizeof(DWORD);
+    DWORD *pixels;
+    if(sample->art.mode==3)return Icons_Create(&p->pkg,sample,size);
+    if(p->cachedSize!=size){
+        Free(p->source);
+        p->source=Alloc(bytes);
+        p->cachedSize=0;
+        if(!p->source)return NULL;
+        p->claude=ClaudeArtExe(&p->pkg,exe,ARRAYSIZE(exe)) &&
+                  TakeIconPixels(ExtractSizedIcon(exe,size),size,p->source);
+        if(!p->claude && !TakeIconPixels(ManagerIcon(size),size,p->source))return NULL;
+        p->cachedSize=size;
+    }
+    pixels=Alloc(bytes);
+    if(!pixels)return NULL;
+    CopyMemory(pixels,p->source,bytes);
+    if(sample->art.mode==0){
+        letter=sample->art.letter?sample->art.letter:Icons_ProfileInitial(sample->name);
+        if(letter && size>=MIN_LETTER_SIZE)LoadGlyph(letter,&glyph);
+    }
+    DecorateIcon(sample,size,pixels,&glyph,p->claude);
+    result=PixelsToIcon(pixels,size);
+    Free(glyph.sum);
+    Free(pixels);
+    return result;
+}
+
+static DWORD WINAPI RenderPending(void *context)
+{
+    IconPreview *p=context;
+    Profile sample;
+    DWORD draft[ART_SIDE*ART_SIDE];
+    HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
+    for(;;){
+        int size;
+        HICON result;
+        AcquireSRWLockExclusive(&p->lock);
+        if(p->closed || !p->dirty){
+            BOOL closed=p->closed;
+            p->running=FALSE;
+            ReleaseSRWLockExclusive(&p->lock);
+            if(closed)FreePreview(p);
+            break;
+        }
+        p->dirty=FALSE;
+        sample=p->pending;
+        size=p->size;
+        if(sample.draftPixels){
+            CopyMemory(draft,p->draft,sizeof draft);
+            sample.draftPixels=draft;
+        }
+        ReleaseSRWLockExclusive(&p->lock);
+        result=PreviewRender(p,&sample,size);
+        AcquireSRWLockExclusive(&p->lock);
+        if(result && !p->closed && !p->dirty){
+            p->ready=result;
+            if(p->target)PostMessageW(p->target,WM_ICON_READY,0,0);
+        }else if(result)DestroyIcon(result);
+        ReleaseSRWLockExclusive(&p->lock);
+    }
+    if(SUCCEEDED(hr))CoUninitialize();
+    return 0;
+}
+
+void Preview_Request(IconPreview *p,const Profile *sample,int size)
+{
+    if(!p || size<MIN_ICON_SIZE || size>MAX_ICON_SIZE)return;
+    AcquireSRWLockExclusive(&p->lock);
+    if(p->ready){DestroyIcon(p->ready);p->ready=NULL;}
+    p->pending=*sample;
+    p->pending.draftPixels=NULL;
+    if(sample->draftPixels && sample->art.mode>=2){
+        CopyMemory(p->draft,sample->draftPixels,sizeof p->draft);
+        p->pending.draftPixels=p->draft;
+    }
+    p->size=size;
+    p->dirty=TRUE;
+    if(!p->running)p->running=QueueUserWorkItem(RenderPending,p,WT_EXECUTEDEFAULT);
+    ReleaseSRWLockExclusive(&p->lock);
+}
+
+HICON Preview_Take(IconPreview *p)
+{
+    HICON icon;
+    if(!p)return NULL;
+    AcquireSRWLockExclusive(&p->lock);
+    icon=p->ready;
+    p->ready=NULL;
+    ReleaseSRWLockExclusive(&p->lock);
+    return icon;
+}
+
+void Preview_Display(IconPreview *p,HWND control)
+{
+    HICON old,icon=Preview_Take(p);
+    if(!icon)return;
+    old=p->displayed;
+    p->displayed=icon;
+    SendMessageW(control,STM_SETICON,(WPARAM)icon,0);
+    if(old)DestroyIcon(old);
+}
+
+void Preview_Close(IconPreview *p)
+{
+    BOOL idle;
+    if(!p)return;
+    AcquireSRWLockExclusive(&p->lock);
+    p->closed=TRUE;
+    idle=!p->running;
+    if(p->ready)DestroyIcon(p->ready);
+    if(p->displayed)DestroyIcon(p->displayed);
+    ReleaseSRWLockExclusive(&p->lock);
+    if(idle)FreePreview(p);
 }
 
 /* The badge alone, filling a size x size square, without the initial. */
@@ -720,6 +976,7 @@ HICON Icons_CreateTray(const ClaudePackage *pkg, const Profile *profile, int siz
     int i;
 
     if (size < MIN_ICON_SIZE || size > MAX_ICON_SIZE) return NULL;
+    if (profile->art.mode || profile->art.tint || profile->art.letter || profile->art.design.v[D_EXTENT]) return Icons_Create(pkg, profile, size);
     if (darkTaskbar) color = Lighten(color, TRAY_LIGHTEN_PERCENT);
     tint = ((DWORD)GetRValue(color) << 16) | ((DWORD)GetGValue(color) << 8) | GetBValue(color);
     pixels = (DWORD *)Alloc((size_t)size * size * sizeof(DWORD));
@@ -789,4 +1046,42 @@ void Icons_DeleteStale(const Profile *profile, const WCHAR *keep)
         VisitIconFiles(directory, pattern, DeleteStaleVisitor, (void *)keep);
     if (ProfileIconPattern(directory, profile, TRUE, pattern, ARRAYSIZE(pattern)))
         VisitIconFiles(directory, pattern, DeleteOrphanVisitor, NULL);
+}
+
+int Icons_DesignColor(int index)
+{
+    COLORREF color = PaletteColor(index);
+    return (GetRValue(color) << 16) | (GetGValue(color) << 8) | GetBValue(color);
+}
+
+BOOL Icons_Source(const ClaudePackage *pkg,DWORD *out)
+{
+    WCHAR exe[MAX_PATH];
+    return ClaudeArtExe(pkg,exe,ARRAYSIZE(exe)) && TakeIconPixels(ExtractSizedIcon(exe,128),128,out);
+}
+void Icons_Mask(WCHAR letter,BYTE *out)
+{
+    Glyph glyph={0};
+    DWORD *buf=Alloc(ART_SIDE*ART_SIDE*sizeof(DWORD));
+    int i;
+    ZeroMemory(out,ART_SIDE*ART_SIDE);
+    if(!buf) return;
+    LoadGlyph(letter?letter:L'C',&glyph);
+    DrawLetter(buf,ART_SIDE,ART_SIDE*.5,ART_SIDE*.5,ART_SIDE*.63,&glyph);
+    for(i=0;i<ART_SIDE*ART_SIDE;i++) out[i]=(BYTE)(buf[i]>>24);
+    Free(glyph.sum); Free(buf);
+}
+BOOL Icons_Bitmap(const ClaudePackage *pkg,const Profile *p,int size,DWORD *out)
+{
+    if(p->art.mode!=3) return TakeIconPixels(Icons_Create(pkg,p,size),size,out);
+    {
+        WCHAR exe[MAX_PATH];
+        return RenderProfileIcon(ClaudeArtExe(pkg,exe,ARRAYSIZE(exe))?exe:NULL,p,size,out,NULL);
+    }
+}
+HICON Icons_FromPixels(const DWORD *pixels,int size){return PixelsToIcon(pixels,size);}
+BOOL Icons_ExportIco(const WCHAR *file,const ClaudePackage *pkg,const Profile *profile)
+{
+    WCHAR exe[MAX_PATH];
+    return WriteIconFile(file,ClaudeArtExe(pkg,exe,ARRAYSIZE(exe))?exe:NULL,profile,FALSE);
 }

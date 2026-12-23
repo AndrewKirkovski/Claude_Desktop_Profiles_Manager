@@ -74,7 +74,9 @@ COMMAND_FAMILIES = [
 # TR() calls whose argument is no literal, by file: the variable or the
 # function giving the key (an entry followed by "(" matches any call of it).
 NONLITERAL_CALLS = {
-    "gui.c": ["error", "g_ColorNames[i]", "title", "Theme_MainCaption", "Theme_ProfileRole", "Theme_MainFooter", "Theme_MainNote"],
+    "studio.c": ["g_ColorNames[i]"],
+    "picker.c": ["Theme_MainCaption"],
+    "gui.c": ["Theme_SessionsCaption", "error", "g_ColorNames[i]", "title", "Theme_MainCaption", "Theme_ProfileRole", "Theme_MainFooter", "Theme_MainNote"],
     "sessions.c": ["Theme_SessionsCaption"],
     "localize.c": ["key"],
     "profiles.c": ["invalid"],
@@ -97,7 +99,7 @@ TRANSLATED_THROUGH_VARIABLES = {
                 "Profile", "Role", "Data folder", "Claude icon, default", "Claude icon", "Default",
                 "Version %s \u00b7 by <a href=\"%s\">Freenitial</a>, not affiliated with Anthropic",
                 "Version %s \u00b7 version %s is available", "Downloading version %s\u2026", "Installing the new version\u2026",
-                "The default profile opens claude:// links while Claude is closed.\n\nThe regular Claude icon opens \u201c%s\u201d.",
+                "Choose a profile for each link.\n\nThe regular Claude icon opens \u201c%s\u201d.",
                 "Actions", "Delete session everywhere\u2026"],
 }
 
@@ -109,7 +111,7 @@ ACCESS_KEY_GROUPS = {
                       "Set as de&fault", "Create shortcut on des&ktop", "Create s&hortcut\u2026", "Pin to &taskbar",
                       "Add to Start &menu", "Remove from Start &menu", "&Uninstall\u2026", "U&pdate"] + STATUS_ACTIONS,
     "sessions view": ["<  &Back", "&Language\u2026", "Show &archived", "&Uninstall\u2026", "U&pdate"] + STATUS_ACTIONS,
-    "profile dialog": ["&Name:", "&Color:", "Open at &Windows sign-in", "Copy &settings from \u201c%s\u201d",
+    "profile dialog": ["&Name:", "Open at &Windows sign-in", "Copy &settings from \u201c%s\u201d",
                        "&Open it now to sign in"],
     "Actions menu of a profile without the session": ["&Share with\u2026", "&Copy to\u2026"],
     "Actions menu of a profile with the session": ["&Open in %s", "&Rename\u2026", "S&tar", "Uns&tar",
@@ -410,7 +412,7 @@ def main():
                 line = source.count("\n", 0, call.start()) + 1
                 errors.append(f"tests/{path.name}:{line}: missing key {ascii(key)}")
     resource_labels = 0
-    for line in (ROOT / "src" / "app.rc").read_text(encoding="utf-8-sig").splitlines():
+    for line in ((ROOT / "src" / "app.rc").read_text(encoding="utf-8-sig") + "\n" + (ROOT / "src" / "studio.rc2").read_text(encoding="utf8")).splitlines():
         statement = RESOURCE_STATEMENT.match(line)
         if not statement:
             continue

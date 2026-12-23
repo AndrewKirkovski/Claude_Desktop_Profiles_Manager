@@ -276,7 +276,7 @@ static void MainCaptions(HWND dialog, const LayoutFixture *fixture)
         SetWindowTextW(statusAction, TR(Theme_MainCaption(IDC_STATUS_ACTION, 0)));
     } else {
         StringCchPrintfW(text, ARRAYSIZE(text), fixture->links == LINKS_ROUTED
-            ? TR(L"Claude Desktop %s \x00B7 claude:// links are routed correctly")
+            ? TR(L"Claude Desktop %s \x00B7 Ask every time")
             : TR(L"Claude Desktop %s \x00B7 claude:// links are not set up yet"), L"2.16120.0");
         SetDlgItemTextW(dialog, IDC_STATUS, text);
         SetWindowTextW(statusAction, TR(Theme_MainCaption(IDC_STATUS_ACTION, 1)));
@@ -307,12 +307,10 @@ static void FillMock(HWND dialog, const LayoutFixture *fixture)
         PopulateProfileTable(GetDlgItem(dialog, IDC_LIST), name);
         break;
     case IDD_PROFILE: {
-        HWND combo = GetDlgItem(dialog, IDC_P_COLOR);
         int color;
         SetWindowTextW(dialog, TR(L"Edit profile"));
         SetDlgItemTextW(dialog, IDC_P_NAME, name);
-        for (color = 0; color < PALETTE_SIZE; color++) SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)TR(g_ColorNames[color]));
-        SendMessageW(combo, CB_SETCURSEL, 0, 0);
+        for (color = 0; color < PALETTE_SIZE; color++) SetDlgItemTextW(dialog,IDC_SWATCH+color,TR(g_ColorNames[color]));
         StringCchPrintfW(text, ARRAYSIZE(text), TR(L"Data folder: %%APPDATA%%\\%s%s"), L"Claude",
                          TR(L"\nThe regular Claude icon opens this profile."));
         SetDlgItemTextW(dialog, IDC_P_FOLDER, text);
@@ -359,15 +357,12 @@ static void TransitionCaptions(HWND dialog, const LayoutFixture *fixture)
         SetDlgItemTextW(dialog, IDC_SC_GROUP, TR(L"Shortcuts"));
         MainCaptions(dialog, fixture);
     } else if (fixture->resource == IDD_PROFILE) {
-        HWND combo = GetDlgItem(dialog, IDC_P_COLOR);
         int color;
         SetWindowTextW(dialog, TR(L"Edit profile"));
         SetDlgItemTextW(dialog, IDC_P_NAME, L"Private profile");
         StringCchPrintfW(text, ARRAYSIZE(text), TR(L"Copy &settings from \x201C%s\x201D"), L"Private profile");
         SetDlgItemTextW(dialog, IDC_P_COPY, text);
-        SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-        for (color = 0; color < PALETTE_SIZE; color++) SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)TR(g_ColorNames[color]));
-        SendMessageW(combo, CB_SETCURSEL, 0, 0);
+        for (color = 0; color < PALETTE_SIZE; color++) SetDlgItemTextW(dialog,IDC_SWATCH+color,TR(g_ColorNames[color]));
     } else if (fixture->resource == IDD_TITLE) {
         SetDlgItemTextW(dialog, IDC_T_TITLE, L"Private user text");
     } else if (fixture->resource == IDD_MESSAGE) {

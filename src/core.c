@@ -1130,3 +1130,13 @@ int Core_CompareVersions(const DWORD a[4], const DWORD b[4])
         if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
     return 0;
 }
+
+int Core_PickerIndex(UINT key,int count,BOOL blocked)
+{
+    int index;
+    if (blocked) return -1;
+    if (key >= VK_NUMPAD1 && key <= VK_NUMPAD9) index=(int)key - VK_NUMPAD1;
+    else if (key >= '1' && key <= '9') index=(int)key - '1';
+    else return -1;
+    return index<count ? index : -1;
+}

@@ -54,6 +54,19 @@
 #define REG_UNINSTALL      L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ClaudeDesktopProfilesManager"
 #define REG_PROGID         L"Software\\Classes\\ClaudeDesktopProfilesManager.Url"
 #define PROGID_NAME        L"ClaudeDesktopProfilesManager.Url"
+#ifdef STUDIO_PREVIEW
+#undef REG_CAPABILITIES
+#undef REG_PROGID
+#undef PROGID_NAME
+#define REG_CAPABILITIES L"Software\\Claude Studio Portable\\Capabilities"
+#define PROGID_NAME L"ClaudeStudioPortable.Url"
+#define REG_PROGID L"Software\\Classes\\" PROGID_NAME
+#define HANDLER_NAME L"Claude Studio Portable"
+#define HANDLER_SETTINGS L"ms-settings:defaultapps?registeredAppUser=Claude%20Studio%20Portable"
+#else
+#define HANDLER_NAME APP_NAME
+#define HANDLER_SETTINGS L"ms-settings:defaultapps?registeredAppUser=Claude%20Desktop%20Profiles%20Manager"
+#endif
 #define REG_REGISTERED     L"Software\\RegisteredApplications"
 #define REG_USERCHOICE     L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\claude\\UserChoice"
 #define REG_USERCHOICE_LATEST L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\claude\\UserChoiceLatest"
@@ -95,7 +108,17 @@ C_ASSERT(MAX_PROFILES <= 32);   /* sets of profiles are DWORD bit masks */
 
 /* ------------------------------------------------------------------ types */
 
+#define ART_SIDE 144
+#include "design.h"
+typedef struct { DWORD image; WCHAR letter; BYTE tint, mode; Design design; } IconSpec;
+typedef struct { IconSpec spec; DWORD pixels[ART_SIDE * ART_SIDE]; } IconData;
+BOOL Art_Read(const WCHAR *folder, IconData *data);
+BOOL Art_Save(const WCHAR *folder, const IconData *data);
+BOOL Art_Select(HWND owner, IconData *data);
+BOOL Art_Decode(const WCHAR *path, IconData *data);
 typedef struct Profile {
+    IconSpec art;
+    const DWORD *draftPixels; /* live editor only */
     WCHAR folder[FOLDER_CCH];  /* "Claude" (stock) or "Claude-<name>": the stable id */
     WCHAR name[LABEL_CCH];     /* display name, editable */
     WCHAR dataDir[MAX_PATH];   /* %APPDATA%\<folder>, as Claude sees it */
@@ -284,6 +307,13 @@ BOOL         Profiles_LinkTarget(const Profile *profile, WCHAR *out, size_t cch)
 extern const WCHAR *const g_ColorNames[PALETTE_SIZE];
 BOOL  Icons_Ensure(const ClaudePackage *pkg, const Profile *profile, WCHAR *out, size_t cch);
 HICON Icons_Create(const ClaudePackage *pkg, const Profile *profile, int size);
+#define WM_ICON_READY (WM_APP+214)
+typedef struct IconPreview IconPreview;
+IconPreview *Preview_New(HWND target,const ClaudePackage *pkg);
+void Preview_Request(IconPreview *preview,const Profile *sample,int size);
+HICON Preview_Take(IconPreview *preview); /* caller owns the returned icon */
+void Preview_Display(IconPreview *preview,HWND control);
+void Preview_Close(IconPreview *preview);
 WCHAR Icons_ProfileInitial(const WCHAR *name);
 HICON Icons_CreateBadge(int color, int size);
 HICON Icons_CreateTray(const ClaudePackage *pkg, const Profile *profile, int size, BOOL darkTaskbar);
@@ -626,6 +656,12 @@ typedef struct ThemeBuffer {   /* drawing off screen, shown at once */
     RECT    rc;
 } ThemeBuffer;
 
+void Theme_ProfileCard(HDC,RECT,int,HICON,const WCHAR *,const WCHAR *,BOOL,BOOL,BOOL,BOOL);
+void Theme_PickerCard(HDC,RECT,int,HICON,const WCHAR *,int,BOOL,BOOL);
+void Theme_Swatch(DRAWITEMSTRUCT *,int,int);
+void Theme_TrackTile(HWND);
+BOOL Theme_TileHot(HWND);
+void Theme_Heading(const DRAWITEMSTRUCT *,BOOL);
 void     Theme_Init(void);
 BOOL     Theme_IsDark(void);
 COLORREF Theme_Color(ThemeColor color);
@@ -681,6 +717,24 @@ INT_PTR  Ui_Dialog(HWND owner, int id, DLGPROC proc, LPARAM param);   /* every d
 
 /* ------------------------------------------------ router.c / main.c / gui.c */
 
+BOOL Studio_Edit(HWND owner, IconData *data, const Profile *profile, int *color, const ClaudePackage *pkg);
+BOOL Design_Valid(const Design *d);
+void Design_Default(Design *d);
+void Design_Variant(Design *out,const Design *base,DWORD seed,BOOL preset);
+void Design_Render(const Design *d,int size,DWORD *pixels,const DWORD *source,const DWORD *image,const BYTE *mask);
+int Design_Rank(const Design *base,DWORD seed,const DWORD *source,const DWORD *image,const BYTE *mask,
+                const DWORD *others,int count,Design *results,int *scores);
+BOOL Design_SaveJson(const WCHAR *path,const IconData *data);
+BOOL Design_LoadJson(const WCHAR *path,IconData *data);
+BOOL Design_Export(const WCHAR *path,int format,const Profile *p,const ClaudePackage *pkg);
+int Icons_DesignColor(int index);
+BOOL Icons_Source(const ClaudePackage *pkg,DWORD *out);
+void Icons_Mask(WCHAR letter,BYTE *out);
+BOOL Icons_Bitmap(const ClaudePackage *pkg,const Profile *p,int size,DWORD *out);
+HICON Icons_FromPixels(const DWORD *pixels,int size);
+BOOL Icons_ExportIco(const WCHAR *file,const ClaudePackage *pkg,const Profile *profile);
+int Core_PickerIndex(UINT key,int count,BOOL blocked);
+int Picker_Choose(const ClaudePackage *pkg, const ProfileList *profiles, int suggested, BOOL auth);
 int     Router_Run(const WCHAR *rawUrl);
 int     Launcher_Run(const WCHAR *folder);
 HRESULT Launcher_Open(const ClaudePackage *pkg, const Profile *p, const WCHAR *url, DWORD *pid, BOOL *identity);

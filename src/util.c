@@ -30,16 +30,27 @@ BOOL Util_SelfExe(WCHAR *out, size_t cch)
 
 BOOL Util_InstallDir(WCHAR *out, size_t cch)
 {
+#ifdef STUDIO_PREVIEW
+    WCHAR *slash;
+    if(!Util_SelfExe(out,cch) || !(slash=wcsrchr(out,L'\\')))return FALSE;
+    slash[1]=0;
+    return TRUE;
+#else
     WCHAR base[MAX_PATH];
     return Util_KnownFolder(&FOLDERID_UserProgramFiles, base, ARRAYSIZE(base)) &&
            SUCCEEDED(StringCchPrintfW(out, cch, L"%s\\" APP_NAME, base));
+#endif
 }
 
 BOOL Util_InstallExe(WCHAR *out, size_t cch)
 {
+#ifdef STUDIO_PREVIEW
+    return Util_SelfExe(out,cch);
+#else
     WCHAR dir[MAX_PATH];
     return Util_InstallDir(dir, ARRAYSIZE(dir)) &&
            SUCCEEDED(StringCchPrintfW(out, cch, L"%s\\" APP_EXE, dir));
+#endif
 }
 
 static WCHAR g_stateDirOverride[MAX_PATH];

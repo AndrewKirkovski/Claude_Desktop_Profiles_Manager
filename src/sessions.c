@@ -6,8 +6,8 @@
  * none; on the right the selected session: where it lives, then each
  * profile with what is going on there and an Actions box (open, rename,
  * star, remove, keep when its removal waits, or share and copy where it is
- * not listed), what is not listed, and Delete everywhere at the bottom. The
- * tree's context menu holds the entry's actions in the profile shown,
+ * not listed), and what is not listed. The session heading and the
+ * tree's context menu share the entry's actions in the profile shown,
  * opening, sharing and copying in the others, the folder and Delete
  * everywhere; the other profiles' entries change from their Actions box.
  * What they do is in sessionedit.c; colors, fonts, rows, buttons and boxes
@@ -1328,17 +1328,14 @@ static const WCHAR *SelectedFolder(void)
     return g_view.selectedFolder;
 }
 
-/* The selected session's details that stay: from the tree's top (the
- * search box's row above stays empty), its folder's path (a button that
- * shows the folder), when it was last used, how big its conversation is, a
- * warning when it is open in two profiles at once; at the bottom, Delete
- * session everywhere. Between their two lines, the part that scrolls
- * (DrawParts) is placed. With no session selected: why, and the notes. */
+/* Identify the selected session above its folder and metadata. The
+ * session menu is the same one as the tree's context menu, with global
+ * deletion at its end. Give the rest of the pane to the profiles. */
 static void DrawDetails(const DRAWITEMSTRUCT *item)
 {
     WCHAR text[4096], date[64], time[32], names[NAMES_CCH];
     ThemeBuffer buffer;
-    RECT rc = item->rcItem, line, remove, tree = ChildRect(g_view.treeArea), self = ChildRect(g_view.details), was;
+    RECT rc = item->rcItem, line, menu, tree = ChildRect(g_view.treeArea), self = ChildRect(g_view.details), was;
     int r = SelectedRow(), left = rc.left, right = rc.right, y = rc.top, top, bottom;
     const SessionRow *row = r >= 0 ? &g_view.set.rows[r] : NULL;
     HDC dc = Theme_BufferBegin(&buffer, item->hDC, &rc);
@@ -1355,7 +1352,17 @@ static void DrawDetails(const DRAWITEMSTRUCT *item)
         Theme_BufferEnd(&buffer);
         return;
     }
-    y = rc.top + tree.top - self.top;
+    SetRect(&line, left, y, right, y + max(g_view.controlHeight, LineHeight(THEME_FONT_STRONG)));
+    menu = ActionsBoxAt(&line);
+    DrawChip(g_view.details, dc, ACT_MENU, -1, TR(Theme_SessionsCaption(SESSIONS_ACTIONS)), &menu);
+    line.right = menu.left - g_view.pad;
+    if (line.right - left < 10 * g_view.pad) {
+        line.top = line.bottom + g_view.pad;
+        line.bottom = line.top + LineHeight(THEME_FONT_STRONG);
+        line.right = right;
+    }
+    TextLine(dc, THEME_FONT_STRONG, color, ShownTitle(row, ShownProfileIndex()), &line, 0);
+    y = max(rc.top + tree.top - self.top, line.bottom + g_view.pad);
     if (row->cwd[0]) {
         SetRect(&line, left, y, right, y + g_view.controlHeight);
         if (SelectedFolder()[0]) {
@@ -1367,7 +1374,7 @@ static void DrawDetails(const DRAWITEMSTRUCT *item)
         y = line.bottom + g_view.pad / 2;
     }
     if (FormatWhen(row->lastActivity, date, ARRAYSIZE(date), time, ARRAYSIZE(time))) {
-        StringCchPrintfW(text, ARRAYSIZE(text), L"%s  -  %s", date, time);
+        StringCchPrintfW(text, ARRAYSIZE(text), L"%s \x00B7 %s", date, time);
         y = Paragraph(dc, THEME_FONT_TEXT, muted, text, left, right, y, 1);
     }
     if (row->transcript) FormatSize(row->transcriptBytes, text, ARRAYSIZE(text));
@@ -1383,13 +1390,10 @@ static void DrawDetails(const DRAWITEMSTRUCT *item)
         y = Paragraph(dc, THEME_FONT_STRONG, color, text, left, right, y + g_view.pad, 6);
     }
     top = DrawSeparator(dc, left, right, y) - g_view.pad;   /* under its line */
-    SetRect(&remove, left, rc.bottom - g_view.controlHeight, right, rc.bottom);
-    bottom = remove.top - g_view.pad - 1;                  /* over the bottom line */
-    DrawSeparator(dc, left, right, bottom - g_view.pad);
-    DrawChip(g_view.details, dc, ACT_DELETE_ALL, -1, TR(Theme_SessionsCaption(SESSIONS_DELETE_EVERYWHERE)), &remove);
+    bottom = rc.bottom;
     Theme_BufferEnd(&buffer);
 
-    /* The part that scrolls, between the two lines. */
+    /* The part that scrolls below the header. */
     if (!g_view.parts || !GetWindowRect(g_view.parts, &was)) return;
     MapWindowPoints(NULL, g_view.details, (POINT *)&was, 2);
     if (was.left != left || was.top != top || was.right != right || was.bottom != max(top, bottom) || !IsWindowVisible(g_view.parts))
@@ -1435,6 +1439,7 @@ static BOOL ChipAt(HWND window, POINT pt, ChipRef *found, RECT *rc)
 
 static void RunAction(Action action, int p);
 static void ProfileMenu(int p, const RECT *box);
+static void ShowMenu(POINT pt);
 
 /* The controls of the details and of their part that scrolls: under the
  * mouse, pressed, clicked; an Actions box opens its menu as soon as it is
@@ -1476,7 +1481,17 @@ static LRESULT CALLBACK DetailsSubclass(HWND window, UINT msg, WPARAM wp, LPARAM
         pt.y = GET_Y_LPARAM(lp);
         g_view.pressed.window = NULL;   /* a press anywhere ends any press before */
         if (ChipAt(window, pt, &chip, &box) && chip.action == ACT_MENU) {
-            ProfileMenu(chip.profile, &box);
+            if (chip.profile < 0) {
+                pt.x = box.left;
+                pt.y = box.bottom;
+                ClientToScreen(window, &pt);
+                g_view.open = chip;
+                RedrawWindow(window, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                ShowMenu(pt);
+                g_view.open.window = g_view.hot.window = NULL;
+            } else {
+                ProfileMenu(chip.profile, &box);
+            }
         } else if (chip.window) {
             g_view.pressed = chip;
             g_view.pressedSelection = g_view.selection;
@@ -1547,14 +1562,18 @@ static INT_PTR CALLBACK TitleProc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowLongPtrW(dialog, DWLP_USER, lp);
         StringCchPrintfW(label, ARRAYSIZE(label), TR(L"Title in \x201C%s\x201D:"), request->profile);
         SetDlgItemTextW(dialog, IDC_T_LABEL, label);
+        Theme_SetStrong(GetDlgItem(dialog, IDC_T_LABEL));
         SendDlgItemMessageW(dialog, IDC_T_TITLE, EM_LIMITTEXT, SESSION_TITLE_CCH - 1, 0);
         SetDlgItemTextW(dialog, IDC_T_TITLE, request->title);
+        EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
         SendDlgItemMessageW(dialog, IDC_T_TITLE, EM_SETSEL, 0, -1);
         SetFocus(GetDlgItem(dialog, IDC_T_TITLE));
         return FALSE;
     case WM_COMMAND:
         if (LOWORD(wp) == IDC_T_TITLE && HIWORD(wp) == EN_CHANGE) {
-            EnableWindow(GetDlgItem(dialog, IDOK), TypedTitle(dialog, typed, ARRAYSIZE(typed), &start) > 0);   /* only blanks: no title */
+            length = TypedTitle(dialog, typed, ARRAYSIZE(typed), &start);
+            EnableWindow(GetDlgItem(dialog, IDOK), length > 0 &&
+                         (length != wcslen(request->title) || wcsncmp(start, request->title, length) != 0));
         } else if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) {
             if (LOWORD(wp) == IDOK) {
                 if ((length = TypedTitle(dialog, typed, ARRAYSIZE(typed), &start)) == 0) return TRUE;
@@ -2029,6 +2048,7 @@ static void ShowMenu(POINT pt)
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING | (SelectedFolder()[0] ? 0 : MF_GRAYED), MenuId(ACT_SHOW_FOLDER, p), TR(L"&Show folder"));
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, MenuId(ACT_DELETE_ALL, p), TR(L"&Delete session everywhere\x2026"));
     g_view.actionDepth++;
     cmd = (UINT)TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | (Localize_IsRTL() ? TPM_LAYOUTRTL : 0), pt.x, pt.y, g_view.dlg, NULL);

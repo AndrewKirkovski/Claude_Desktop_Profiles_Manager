@@ -150,9 +150,9 @@ The manager registers as an app for `claude://`: the ProgId `ClaudeDesktopProfil
 ### Routing a link
 
 1. Spaces around the link are trimmed; it must start with `claude:` followed by something. Quotes, backslashes, spaces and control characters inside it are percent-encoded so it stays one argument; a link holding another kind of space (no-break, ideographic, any other Unicode space) is refused.
-2. **Sign-in links** (`login`, `auth`, `magic-link`, `sso` or `callback` in the path, not in the query or fragment) go to the window that opened the browser. That window logs `[Auth] Using system browser for: /login/...` in its `main.log`; the link goes to the window with the latest such line from the last 15 minutes, else to every open window. Other windows ignore it.
-3. **Other links** go to the Claude window used last, else the default profile's window, else the first one.
-4. **No Claude window open**: the default profile starts with the link.
+2. The picker suggests the recent sign-in initiator or the only running profile for authentication. Ambiguous authentication requests have no selection.
+3. For ordinary links, the last active window or the default suggests a row. All profiles, including closed ones, remain available.
+4. Only explicit confirmation delivers the link to one profile. Cancellation and errors cannot trigger a fallback. The picker receives no URL.
 
 A link reaches a running window through a second activation with the same `--user-data-dir`: Chromium's single-instance lock hands the link over and the new process exits.
 

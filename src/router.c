@@ -1,41 +1,6 @@
-/*
- * --launch and --url.
- *
- * A sign-in started in one Claude window finishes in the browser, which hands a
- * claude:// link back to Windows. Claude only accepts that link in the window
- * that opened the browser; any other window logs "Google sign-in code does not
- * answer a sign-in this app started; ignoring". So a sign-in link goes to the
- * window whose main.log most recently says "[Auth] Using system browser for:";
- * when no window claims it, every window gets it and each checks it against its
- * own pending sign-in. Any other link goes to the Claude window used last.
- */
+/* Automatic routing suggests a row. Only the confirmed profile gets the link. */
 #include "app.h"
 #include <wchar.h>
-
-#define REDACTED_URL_CCH 160   /* the start of a link, enough to tell it in the log */
-
-/* The link without its query or fragment, which can hold a sign-in code. */
-static void Redact(const WCHAR *url, WCHAR *out, size_t cch)
-{
-    const WCHAR *cut = wcspbrk(url, L"?#");
-    if (cut)
-        StringCchPrintfW(out, cch, L"%.*s%c...", (int)(cut - url), url, *cut);
-    else
-        StringCchCopyW(out, cch, url);
-}
-
-static const WCHAR *RouteReasonText(RouteReason reason)
-{
-    switch (reason) {
-    case ROUTE_NOTHING_RUNNING: return L"no Claude window open: default profile";
-    case ROUTE_ONLY_ONE:        return L"only open window";
-    case ROUTE_SIGNIN:          return L"window that started the sign-in";
-    case ROUTE_BROADCAST:       return L"sign-in link claimed by no window: sent to every window";
-    case ROUTE_LAST_USED:       return L"last used window";
-    case ROUTE_DEFAULT:         return L"default profile";
-    default:                    return L"first open window";
-    }
-}
 
 /* The manager, from this same program. */
 static void OpenManager(void)
@@ -110,13 +75,14 @@ int Launcher_Run(const WCHAR *folder)
 
 int Router_Run(const WCHAR *rawUrl)
 {
-    WCHAR url[URL_CCH], redactedUrl[REDACTED_URL_CCH];
+    WCHAR url[URL_CCH];
     ProfileList list;
     ClaudePackage pkg;
     ULONGLONG signIn[MAX_PROFILES];
     int running[MAX_PROFILES], targets[MAX_PROFILES];
     int runningCount = 0, targetCount, i, topmostIndex, defaultIndex, topmostPosition = -1, defaultPosition = -1;
-    BOOL signInUrl, delivered = FALSE;
+    BOOL signInUrl, identity = FALSE;
+    int suggested, selected;
     HRESULT lastFailure = S_OK;
     RouteReason reason;
 
@@ -124,7 +90,6 @@ int Router_Run(const WCHAR *rawUrl)
         Util_Log(L"ignored a link that is not a claude:// link");
         return 1;
     }
-    Redact(url, redactedUrl, ARRAYSIZE(redactedUrl));
     if (!Claude_FindPackage(&pkg)) {
         ReportMissingClaude();
         return 1;
@@ -135,7 +100,7 @@ int Router_Run(const WCHAR *rawUrl)
     topmostIndex = Claude_TopmostProfile(&list);
     defaultIndex = Profiles_DefaultIndex(&list);
     if (defaultIndex < 0) {
-        Util_Log(L"link %s: no profile found", redactedUrl);
+        Util_Log(L"link: no profile found");
         return 1;
     }
     for (i = 0; i < list.count; i++) {
@@ -152,25 +117,21 @@ int Router_Run(const WCHAR *rawUrl)
 
     targetCount = Core_SelectTargets(runningCount, signIn, Util_LocalNowTicks(), SIGNIN_MAX_AGE_MINUTES * 60 * TICKS_PER_SECOND,
                                      signInUrl, topmostPosition, defaultPosition, targets, &reason);
-    if (targetCount == 0) {
-        running[0] = defaultIndex;
-        targets[0] = 0;
-        targetCount = 1;
+    suggested = targetCount == 1 ? running[targets[0]] : defaultIndex;
+    if (signInUrl && reason != ROUTE_SIGNIN && runningCount != 1) suggested = -1;
+    selected = Picker_Choose(&pkg, &list, suggested, signInUrl);
+    if (selected == -1) return 0;
+    if (selected < 0 || selected >= list.count) {
+        Util_Log(L"link picker failed");
+        return 1;
     }
-    for (i = 0; i < targetCount; i++) {
-        const Profile *p = &list.items[running[targets[i]]];
-        BOOL identity = FALSE;
-        lastFailure = Launcher_Open(&pkg, p, url, NULL, &identity);
-        if (SUCCEEDED(lastFailure)) {
-            delivered = TRUE;
-            Util_Log(L"link %s -> %s (%s)%s", redactedUrl, p->folder, RouteReasonText(reason),
-                     identity ? L"" : L" without package identity");
-        } else {
-            Util_Log(L"link %s -> %s (%s) FAILED (0x%08lX)", redactedUrl, p->folder, RouteReasonText(reason),
-                     (unsigned long)lastFailure);
-        }
+    lastFailure = Launcher_Open(&pkg, &list.items[selected], url, NULL, &identity);
+    if (SUCCEEDED(lastFailure)) {
+        Util_Log(L"link -> %s (user choice)%s", list.items[selected].folder,
+                 identity ? L"" : L" without package identity");
+        return 0;
     }
-    if (delivered) return 0;
+    Util_Log(L"link -> %s FAILED (0x%08lX)", list.items[selected].folder, (unsigned long)lastFailure);
     Ui_Message(NULL, MB_ICONERROR, TR(L"Claude could not be started (error 0x%08lX)."), (unsigned long)lastFailure);
     return 1;
 }

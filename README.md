@@ -1,85 +1,81 @@
-# Claude Desktop Profiles Manager
+# Claude Studio Portable
 
-Run several Claude Desktop accounts side by side on Windows, each with **its own sign-in, history and settings**.
+Run multiple Claude Desktop accounts side by side on Windows. Give each profile its own icon and choose which account receives a browser sign-in or a `claude://` link.
 
-Unofficial tool, not affiliated with Anthropic.
+An unofficial Windows fork of [Freenitial’s Claude Desktop Profiles Manager 1.1.0](https://github.com/Freenitial/Claude_Desktop_Profiles_Manager). This project is independent of Anthropic.
 
-![Claude Desktop Profiles Manager window in dark theme, listing the Personal and Work profiles](docs/screenshot.png)
+<img src="docs/profiles.png" width="596" alt="Profile manager showing Personal and Work running, Sandbox closed, and Set up links in the footer">
 
-## Features
+## What changed in Studio
 
-- **Profile manager** - Lists existing profiles; creates, renames, recolors and deletes them (to the Recycle Bin)
-- **Sign-in routing** - Browser sign-ins return to the window that started them, even with several open
-- **Profile badges** - Each profile's shortcut and taskbar button show the Claude icon with its own colored badge, and its notification-area icon takes its color
-- **Taskbar pins** - Pin a profile to the taskbar in one click
-- **Start menu** - Add a profile to the Start menu, or take it out, in one click
-- **Open at sign-in** - Any profile can open when you sign in to Windows, not only the one the regular Claude icon opens
-- **Claude Code sessions** - The manager shows each profile's Code sessions by folder and where each one is listed; open a session in any profile, share it with another one or copy it there, rename it, star it or remove it per profile, or delete it everywhere. Changes to a profile that is open are made when it closes
-- **Twelve languages** - The manager follows your Windows language, or the one you pick in its Language menu
-- **Settings copy** - A new profile can start with the MCP servers, notification-area icon, hardware acceleration setting, language and theme of another one
-- **Updates** - Tells you when a new version is out and installs it in one click, once Windows has checked its signature
-- **Claude unchanged** - Starts the installed app like the Start menu does, so Claude keeps updating itself
-- **Lightweight** - One native exe, no runtime, no admin rights
+| Area | Changes in this fork |
+| --- | --- |
+| Profile manager | Open a profile directly from its row. Use **…** for editing, icons, shortcuts and other occasional actions. The window fits the list and restores its size when you return from Sessions. |
+| Link handling | The portable executable can register itself with Windows. A numbered picker asks before forwarding a link, even when only one profile is running. |
+| Icons | Recolor Claude’s own artwork and add an optional letter or image. Background preview rendering caches the artwork and skips superseded changes as you drag the slider. |
+| Sessions | The details pane names the selected session. **Actions** groups session commands, including deletion across profiles. |
+| Updates | Studio leaves Claude Desktop’s updater alone. Upstream manager updates are disabled so they cannot overwrite the fork. |
 
-## Requirements
+## Get started on Windows
 
-- Windows 10 1809+ (64-bit)
-- [Claude Desktop](https://claude.ai/download), from claude.ai or the Microsoft Store
+You need 64-bit Windows 10 version 1809 or later and [Claude Desktop](https://claude.ai/download). To build from source, install Visual Studio 2022 or newer with **Desktop development with C++**, the Windows SDK and Python 3.
 
-## Installation
+```bat
+build.cmd --portable
+```
 
-**[Download ClaudeDesktopProfilesManager.exe](../../releases/latest/download/ClaudeDesktopProfilesManager.exe)**, then double-click it.
+1. Copy **build\portable\obj\ClaudeStudio.exe** to a permanent folder. This unsigned build runs without an installer.
+2. Open **ClaudeStudio.exe**. The regular Claude icon still opens your original profile.
+3. Choose **New profile**, enter a name and choose a color. Click **Create profile** and sign in to the second account.
+4. Use **…** on the profile row to create a shortcut or pin the profile to the taskbar.
 
-It installs itself for the current user in `%LOCALAPPDATA%\Programs\Claude Desktop Profiles Manager`, adds a Claude Desktop Profiles Manager folder to the Start menu and opens; the downloaded file can then be deleted. Claude Desktop Profiles Manager then asks Windows once which app opens claude:// links: choose **Claude Desktop Profiles Manager**, then **Always**. To update, download and run the new version the same way.
+The executable is portable. Your profiles stay on the PC. Studio uses the existing manager’s profile data, so changes you save also affect existing profiles and shortcuts.
 
-To uninstall, click **Uninstall…** or use Settings → Apps: it asks which profiles to keep and sends the others to the Recycle Bin. Claude Desktop and its own data are never touched.
+## Choose where links open
 
-## Usage
+<img src="docs/picker.png" width="476" alt="Link picker with keys 1 for Personal, 2 for Work and 3 for Sandbox, with Work focused">
 
-1. Click **New profile…**, enter a name, pick a color and click **OK**: the profile opens in its own window
-2. Sign in to Claude in that window
-3. Click **Create shortcut on desktop** or **Pin to taskbar**, then open the profile from there
-4. *(Optional)* Select a profile and click **Set as default**: it opens `claude://` links while Claude is closed
+Choose **Set up links** in the footer or **Settings → Set up links**. Studio registers its current executable for your Windows user and opens Default Apps. Select **Claude Studio Portable** for the **CLAUDE** link type. Windows requires you to confirm the choice.
 
-How it works: see [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+- Press **1**, **2** or **3** to open the corresponding profile. Number keys and the numeric keypad work for up to nine profiles per page.
+- Use **Page Up** and **Page Down** for more profiles, or **Esc** to cancel without forwarding the link.
+- For a browser sign-in, choose the profile that started it. A suggested profile still needs confirmation.
+- Try **Settings → Preview picker** to practice without sending a link.
 
-## Notes and limitations
+If you move the executable, run **Set up links** again. Before removing it, switch **CLAUDE** to another handler in Windows Default Apps.
 
-- The regular Claude icon always opens Main, with Claude's plain taskbar button until Claude Desktop Profiles Manager opens it or sends it a link. Main is Claude's own `%APPDATA%\Claude`; the others live in `%APPDATA%\Claude-<name>` and open from their shortcuts
-- Cowork runs in one profile at a time: its virtual machine is shared by the whole PC
-- Claude Desktop settings (theme, language, notification-area icon, MCP servers, extensions) belong to each profile; Claude Code settings and memory (`%USERPROFILE%\.claude`) are shared by every profile
-- When its window opens, Claude Desktop Profiles Manager asks GitHub for the latest release, at most every 4 hours
-- A profile shows its icon in the notification area while Claude's own **System tray** setting is on for that profile
-- When Claude updates itself, it closes every open profile: they open again once the update is installed, with their badge and colors (Windows also reopens Main, even if it was closed)
-- Tested with Claude Desktop 2.16120.0. Sign-in routing relies on undocumented behavior that a Claude update can change
+## Customize a profile icon
 
-## Troubleshooting
+<img src="docs/editor.png" width="449" alt="Icon studio showing a purple Claude icon with a blue circular W badge, a white border and the size slider at 46 percent">
 
-| What you see | What to do |
-|---|---|
-| The browser sign-in finishes, but the window stays signed out | Sign in again from that window. If it still fails, click **Set up links** in Claude Desktop Profiles Manager, when shown |
-| Windows asks which app opens a Claude link | Choose **Claude Desktop Profiles Manager**, then **Always** |
-| A shortcut says its profile no longer exists | The profile was deleted: delete or unpin the shortcut |
-| Something else | Read the log: `%LOCALAPPDATA%\Claude Desktop Profiles Manager\claude-desktop-profiles-manager.log` |
+Choose **… → Icon studio**. Select a color or **Original**, then choose **None**, **Letter** or **Image**. Leave the letter blank to use the profile initial. The letter background has its own palette.
 
-## Build from source
+Adjust the overlay from 25% to 70%, choose a circle or squircle, and toggle the white border and shadow. Click **Apply**. When editing from a profile form, save that form too.
 
-See [BUILD.md](BUILD.md).
+Screenshots show the native Studio 1.3.4 windows with sample profiles.
 
-## Credits
+## What stays separate
 
-- [ai-multi-instance](https://github.com/Zoltak-Dev/ai-multi-instance) - the `--user-data-dir` technique for Claude Desktop
-- [claude-desktop-clone](https://github.com/vodongha/claude-desktop-clone) and [claude-windows-multiprofile](https://github.com/fredless/claude-windows-multiprofile) - earlier PowerShell tools for the same job
+- Each Desktop profile has its own sign-in, history and Desktop settings. The original uses `%APPDATA%\Claude`. Additional profiles use `%APPDATA%\Claude-<name>`. Renaming a profile leaves its folder in place.
+- Claude Code normally shares `%USERPROFILE%\.claude` across Desktop profiles. Studio does not automatically create separate CLI accounts.
+- Cowork can run in only one profile at a time because its virtual machine is shared.
+- A Claude Desktop update can close all profiles. Watchers attempt to reopen them afterward. Windows can also reopen the original profile.
 
----
+## Troubleshooting and development
 
-## License
+| Symptom | What to check |
+| --- | --- |
+| The browser opens Claude directly | Check the **CLAUDE** association in Windows Default Apps. Verify that the selected app is **Claude Studio Portable**. |
+| A profile stays signed out | Start sign-in again from that profile and select it in the picker. |
+| A shortcut points to a missing profile | Recreate it from the current profile’s **…** menu. |
+| A launch fails | Check `%LOCALAPPDATA%\Claude Desktop Profiles Manager\claude-desktop-profiles-manager.log`. |
 
-Partially open source - enterprise or commercial usage of the Taskbar Module requires a paid license. See [LICENSE](LICENSE) for details.
+`build.cmd --portable` runs windowless checks, including icon rendering and simulated protocol registration. Interactive fixtures require a verified inactive desktop. Exit code 125 means isolation was unavailable.
 
-The commercial license includes:
+[Build notes](BUILD.md) · [Routing and storage](docs/HOW-IT-WORKS.md) · [Icon and picker guide](docs/Icon-studio.md)
 
-- Reverse engineering documentation (Markdown, 3k lines) covering how the taskbar-related DLL files work (blob format, COM vtables, notification chains, WFC gating, PIDL structures, etc.)
-- Support within reasonable limits
+## Credits and licensing
 
-Contact: [freenitial@gmail.com](mailto:freenitial@gmail.com)
+Based on [Freenitial’s manager](https://github.com/Freenitial/Claude_Desktop_Profiles_Manager), with earlier work by [ai-multi-instance](https://github.com/Zoltak-Dev/ai-multi-instance), [claude-desktop-clone](https://github.com/vodongha/claude-desktop-clone) and [claude-windows-multiprofile](https://github.com/fredless/claude-windows-multiprofile).
+
+The upstream [LICENSE](LICENSE) includes separate terms for the Taskbar Module. Enterprise or commercial use beyond evaluation requires a paid license from [Freenitial](mailto:freenitial@gmail.com).

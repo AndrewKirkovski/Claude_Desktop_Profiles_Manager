@@ -99,6 +99,10 @@ Every file and what it holds: [BUILD.md](BUILD.md#project-structure), "Project s
 - Tests never touch the user's real state: private folders (`Util_SetStateDir` for the log and
   queued session changes), private registry keys, throwaway profiles.
 
+## Background-only testing
+
+Use build.cmd --headless during interactive use. Never run windowed tests directly on the user desktop. For GUI validation use the isolated runner in build.cmd, which must verify a separate desktop first. If isolation is denied, report GUI validation as skipped. Never activate, switch, or send input to the user's desktop. Tests requiring a foreground window need a dedicated test VM.
+
 ## Build and test
 
 ```bat

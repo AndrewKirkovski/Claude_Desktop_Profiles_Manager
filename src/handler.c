@@ -33,12 +33,12 @@ BOOL Handler_Register(const WCHAR *exe)
          Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_PROGID, L"URL Protocol", L"", &changed) &&
          Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_PROGID L"\\DefaultIcon", NULL, icon, &changed) &&
          Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_PROGID L"\\shell\\open\\command", NULL, command, &changed) &&
-         Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_CAPABILITIES, L"ApplicationName", APP_NAME, &changed) &&
+         Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_CAPABILITIES, L"ApplicationName", HANDLER_NAME, &changed) &&
          Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_CAPABILITIES, L"ApplicationDescription",
                                       TR(L"Opens claude:// links in the right Claude Desktop profile"), &changed) &&
          Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_CAPABILITIES, L"ApplicationIcon", icon, &changed) &&
          Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_CAPABILITIES L"\\URLAssociations", L"claude", PROGID_NAME, &changed) &&
-         Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_REGISTERED, APP_NAME, REG_CAPABILITIES, &changed);
+         Util_RegSetStringIfDifferent(HKEY_CURRENT_USER, REG_REGISTERED, HANDLER_NAME, REG_CAPABILITIES, &changed);
     if (ok && !Util_RegValueExists(HKEY_CURRENT_USER, REG_TOASTS, TOAST_VALUE)) {
         if (Util_RegSetDword(HKEY_CURRENT_USER, REG_TOASTS, TOAST_VALUE, 0))
             changed = TRUE;
@@ -102,7 +102,7 @@ void Handler_Unregister(void)
     if (Handler_UserChoice() == USERCHOICE_OURS) ForgetChoice();
     if ((status = Util_RegDeleteTree(HKEY_CURRENT_USER, REG_PROGID)) != ERROR_SUCCESS)
         Util_Log(L"could not remove the key %s (error %ld)", REG_PROGID, status);
-    RemoveValue(REG_REGISTERED, APP_NAME);
+    RemoveValue(REG_REGISTERED, HANDLER_NAME);
     RemoveValue(REG_TOASTS, TOAST_VALUE);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
 }

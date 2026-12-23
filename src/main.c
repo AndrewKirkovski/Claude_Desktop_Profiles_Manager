@@ -59,12 +59,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR cmdLine, int s
         rc = Launcher_Run(argument);
     } else if (Core_EqualsI(command, L"--url")) {
         rc = Router_Run(argument ? argument : L"");
+#ifndef STUDIO_PREVIEW
     } else if (Core_EqualsI(command, L"--install")) {
         rc = Install_Run(!(argument && Core_EqualsI(argument, L"--quiet"))) ? 0 : 1;
     } else if (Core_EqualsI(command, L"--uninstall")) {
         rc = Gui_Run(GUI_UNINSTALL);
     } else if (Core_EqualsI(command, L"--set-up-links")) {
         rc = Gui_Run(GUI_SET_UP_LINKS);
+#endif
     } else if (Core_EqualsI(command, L"--watch") && argument) {
         /* Each time the profile's Claude closes, the session changes that
          * waited for it are made. */

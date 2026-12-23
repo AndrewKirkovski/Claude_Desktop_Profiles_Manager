@@ -70,6 +70,7 @@ static void Fill(Profile *p, const WCHAR *appData, const WCHAR *folder, BOOL isS
     ProfileKey(folder, key, ARRAYSIZE(key));
     if (!Util_RegGetString(HKEY_CURRENT_USER, key, VALUE_NAME, p->name, ARRAYSIZE(p->name)) || !p->name[0])
         StringCchCopyW(p->name, ARRAYSIZE(p->name), isStock ? STOCK_DEFAULT_NAME : folder + wcslen(PROFILE_PREFIX));
+    { IconData data; if (Art_Read(folder, &data)) p->art = data.spec; }
     p->color = (Util_RegGetDword(HKEY_CURRENT_USER, key, VALUE_COLOR, &color) && color < PALETTE_SIZE) ? (int)color : -1;
 }
 

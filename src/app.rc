@@ -21,8 +21,8 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "Freenitial"
-            VALUE "FileDescription", "Claude Desktop Profiles Manager"
+            VALUE "CompanyName", "Local fork"
+            VALUE "FileDescription", "Claude Desktop Profiles Manager - Choice edition"
             VALUE "FileVersion", APP_VERSION_STR
             VALUE "InternalName", "ClaudeDesktopProfilesManager"
             VALUE "LegalCopyright", "Copyright (c) 2026 Freenitial"
@@ -37,17 +37,32 @@ BEGIN
     END
 END
 
+#include "studio.rc2"
+
+IDD_PICKER DIALOGEX 0, 0, 276, 148
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Claude Desktop Profiles Manager"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    CONTROL "", IDC_PROMPT, "Static", SS_OWNERDRAW, 10, 5, 256, 21
+    LTEXT "", IDC_KEYS, 10, 125, 155, 16, SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS
+    PUSHBUTTON "", IDC_PREV_PAGE, 10, 122, 28, 19, NOT WS_VISIBLE
+    PUSHBUTTON "", IDC_NEXT_PAGE, 44, 122, 28, 19, NOT WS_VISIBLE
+    PUSHBUTTON "Cancel", IDCANCEL, 198, 122, 68, 19
+END
+
 IDD_MAIN DIALOGEX 0, 0, 420, 270
 STYLE DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN
 CLASS APP_WINDOW_CLASS_NAME
 CAPTION "Claude Desktop Profiles Manager"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
+    CONTROL "", IDC_HEADING, "Static", SS_OWNERDRAW, 10, 6, 105, 19
     PUSHBUTTON      "&Sessions  >", IDC_SESSIONS, 10, 6, 76, 15
     PUSHBUTTON      L"&Language\x2026", IDC_LANGUAGE, 92, 6, 76, 15
     RTEXT           "", IDC_STATUS, 174, 10, 236, 10, SS_NOPREFIX | SS_ENDELLIPSIS
     PUSHBUTTON      "", IDC_STATUS_ACTION, 334, 6, 76, 15, NOT WS_VISIBLE
-    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 10, 26, 316, 168
+    CONTROL         "", IDC_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | LVS_NOCOLUMNHEADER | WS_TABSTOP, 10, 26, 316, 168
     DEFPUSHBUTTON   "&Open", IDC_OPEN, 334, 26, 76, 15
     PUSHBUTTON      L"&New profile\x2026", IDC_NEW, 334, 47, 76, 15
     PUSHBUTTON      L"&Edit\x2026", IDC_EDIT, 334, 66, 76, 15
@@ -70,57 +85,64 @@ BEGIN
     PUSHBUTTON      "Close", IDCANCEL, 334, 246, 76, 15
 END
 
-IDD_PROFILE DIALOGEX 0, 0, 268, 142
+IDD_PROFILE DIALOGEX 0, 0, 304, 194
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Profile"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    LTEXT           "&Name:", -1, 10, 13, 40, 10
-    EDITTEXT        IDC_P_NAME, 52, 10, 164, 14, ES_AUTOHSCROLL
-    LTEXT           "&Color:", -1, 10, 34, 40, 10
-    COMBOBOX        IDC_P_COLOR, 52, 31, 92, 120, CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP
-    CONTROL         "", IDC_P_PREVIEW, "Static", SS_ICON | SS_CENTERIMAGE | SS_REALSIZEIMAGE, 226, 8, 32, 32
-    LTEXT           "", IDC_P_FOLDER, 10, 52, 248, 18, SS_NOPREFIX
-    LTEXT           "", IDC_P_ERROR, 10, 52, 248, 18, SS_NOPREFIX | NOT WS_VISIBLE
-    AUTOCHECKBOX    "Open at &Windows sign-in", IDC_P_STARTUP, 10, 76, 200, 10
-    AUTOCHECKBOX    "", IDC_P_COPY, 10, 89, 248, 10
-    AUTOCHECKBOX    "&Open it now to sign in", IDC_P_OPEN, 10, 102, 140, 10
-    DEFPUSHBUTTON   "OK", IDOK, 154, 120, 50, 15
-    PUSHBUTTON      "Cancel", IDCANCEL, 208, 120, 50, 15
+    CONTROL "", IDC_P_PREVIEW, "Static", SS_ICON | SS_CENTERIMAGE | SS_REALSIZEIMAGE | SS_NOTIFY, 12, 21, 48, 44
+    LTEXT "&Name:", -1, 68, 10, 222, 11
+    EDITTEXT IDC_P_NAME, 68, 23, 222, 19, ES_AUTOHSCROLL
+    CONTROL "", 1140, "Button", BS_OWNERDRAW | WS_TABSTOP, 67, 47, 18, 17
+    CONTROL "", 1141, "Button", BS_OWNERDRAW | WS_TABSTOP, 85, 47, 18, 17
+    CONTROL "", 1142, "Button", BS_OWNERDRAW | WS_TABSTOP, 103, 47, 18, 17
+    CONTROL "", 1143, "Button", BS_OWNERDRAW | WS_TABSTOP, 121, 47, 18, 17
+    CONTROL "", 1144, "Button", BS_OWNERDRAW | WS_TABSTOP, 139, 47, 18, 17
+    CONTROL "", 1145, "Button", BS_OWNERDRAW | WS_TABSTOP, 157, 47, 18, 17
+    CONTROL "", 1146, "Button", BS_OWNERDRAW | WS_TABSTOP, 175, 47, 18, 17
+    CONTROL "", 1147, "Button", BS_OWNERDRAW | WS_TABSTOP, 193, 47, 18, 17
+    PUSHBUTTON "Icon studio", IDC_STUDIO, 216, 46, 74, 19
+    LTEXT "", IDC_P_FOLDER, 14, 73, 276, 24, SS_NOPREFIX | SS_EDITCONTROL
+    LTEXT "", IDC_P_ERROR, 14, 73, 276, 24, SS_NOPREFIX | SS_EDITCONTROL | NOT WS_VISIBLE
+    AUTOCHECKBOX "Open at &Windows sign-in", IDC_P_STARTUP, 14, 102, 276, 15
+    AUTOCHECKBOX "", IDC_P_COPY, 14, 120, 276, 15
+    AUTOCHECKBOX "&Open it now to sign in", IDC_P_OPEN, 14, 138, 276, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 108, 164, 73, 19
+    DEFPUSHBUTTON "OK", IDOK, 186, 164, 104, 19
 END
 
-IDD_TITLE DIALOGEX 0, 0, 268, 68
+IDD_TITLE DIALOGEX 0, 0, 278, 85
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Rename session"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    LTEXT           "", IDC_T_LABEL, 10, 10, 248, 10, SS_NOPREFIX | SS_ENDELLIPSIS
-    EDITTEXT        IDC_T_TITLE, 10, 23, 248, 14, ES_AUTOHSCROLL
-    DEFPUSHBUTTON   "Rename", IDOK, 154, 46, 50, 15
-    PUSHBUTTON      "Cancel", IDCANCEL, 208, 46, 50, 15
+    LTEXT           "", IDC_T_LABEL, 12, 10, 254, 12, SS_NOPREFIX | SS_ENDELLIPSIS
+    EDITTEXT        IDC_T_TITLE, 12, 25, 254, 19, ES_AUTOHSCROLL
+    PUSHBUTTON      "Cancel", IDCANCEL, 124, 55, 66, 19
+    DEFPUSHBUTTON   "Rename", IDOK, 194, 55, 72, 19
 END
 
-IDD_MESSAGE DIALOGEX 0, 0, 282, 70
+IDD_MESSAGE DIALOGEX 0, 0, 272, 64
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Claude Desktop Profiles Manager"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    CONTROL         "", IDC_M_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 10, 20, 20
-    LTEXT           "", IDC_M_TEXT, 40, 12, 232, 24, SS_NOPREFIX | SS_EDITCONTROL
-    DEFPUSHBUTTON   "OK", IDOK, 164, 48, 52, 15
-    PUSHBUTTON      "Cancel", IDCANCEL, 220, 48, 52, 15
+    CONTROL         "", IDC_M_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE, 12, 11, 18, 16
+    LTEXT           "", IDC_M_TEXT, 37, 12, 223, 16, SS_NOPREFIX | SS_EDITCONTROL
+    DEFPUSHBUTTON   "OK", IDOK, 110, 35, 72, 19
+    PUSHBUTTON      "Cancel", IDCANCEL, 188, 35, 72, 19
 END
 
-IDD_UNINSTALL DIALOGEX 0, 0, 292, 206
+IDD_UNINSTALL DIALOGEX 0, 0, 292, 211
 STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Uninstall Claude Desktop Profiles Manager"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    LTEXT           "This removes Claude Desktop Profiles Manager, its shortcuts, its taskbar pins and its claude:// link handler, and gives claude:// links back to Claude.", -1, 10, 10, 272, 30
-    LTEXT           "", IDC_U_KEEP, 10, 44, 272, 20, SS_NOPREFIX
-    LTEXT           "Keep the data of these profiles (unchecked ones go to the Recycle Bin):", IDC_U_LABEL, 10, 70, 272, 10
-    CONTROL         "", IDC_U_LIST, "SysListView32", LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP, 10, 82, 272, 68
-    LTEXT           "Kept profiles stay in %APPDATA%: a new install finds them again, with default names and colors.", IDC_U_HINT, 10, 154, 272, 18
-    DEFPUSHBUTTON   "Uninstall", IDOK, 178, 182, 50, 15
-    PUSHBUTTON      "Cancel", IDCANCEL, 232, 182, 50, 15
+    LTEXT           "This removes Claude Desktop Profiles Manager, its shortcuts, its taskbar pins and its claude:// link handler, and gives claude:// links back to Claude.", -1, 12, 11, 268, 26, SS_EDITCONTROL
+    LTEXT           "", IDC_U_KEEP, 12, 42, 268, 18, SS_NOPREFIX | SS_EDITCONTROL
+    LTEXT           "Keep the data of these profiles (unchecked ones go to the Recycle Bin):", IDC_U_LABEL, 12, 68, 268, 12, SS_EDITCONTROL
+    CONTROL         "", IDC_U_LIST, "SysListView32", LVS_REPORT | LVS_NOCOLUMNHEADER | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP, 12, 85, 268, 60
+    LTEXT           "Kept profiles stay in %APPDATA%: a new install finds them again, with default names and colors.", IDC_U_HINT, 12, 151, 268, 18, SS_EDITCONTROL
+    DEFPUSHBUTTON   "Cancel", IDCANCEL, 208, 181, 72, 19
+    PUSHBUTTON      "Uninstall", IDOK, 130, 181, 72, 19
 END

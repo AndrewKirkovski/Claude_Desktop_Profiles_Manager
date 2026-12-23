@@ -24,10 +24,10 @@
 #define WM_APP_OUTSIDE         (WM_APP + 11)  /* something the window shows changed outside it (g_outside) */
 #define WM_APP_SHORTCUTS_CHECK (WM_APP + 14)  /* once for a burst of WM_APP_SHORTCUTS (12 and 13 are the sessions view's) */
 
-#define ROW_ICON_DIPS         24   /* a taskbar button's icon size, so the initial shows in the row's badge */
+#define ROW_ICON_DIPS         64   /* a taskbar button's icon size, so the initial shows in the row's badge */
 #define GROUP_BADGE_GAP_DIPS  5    /* between the "Shortcuts for" badge and its text */
 #define GROUP_BADGE_OVERHANG  2    /* pixels the badge is taller than the label's capitals */
-#define PREVIEW_ICON_DIPS     32   /* the profile dialog's icon */
+#define PREVIEW_ICON_DIPS     64   /* the profile dialog's icon */
 #define FIRST_COLUMN_WIDTH    60   /* any: Gui_LayoutProfileColumns sizes the columns */
 
 /* Set once the manager's window exists: a second launch waits for it while
@@ -45,9 +45,12 @@ typedef enum StatusAction { STATUS_ACTION_NONE, STATUS_ACTION_GET_CLAUDE, STATUS
 typedef struct MainState {
     HWND         dlg;
     HWND         list;
+    HWND         toolbarTips;
     ProfileList  profiles;
     ClaudePackage pkg;
     StatusAction statusAction;
+    SIZE         profilesFrame, sessionsFrame;
+    UINT         profilesDpi;
     WCHAR        shortcutStateFolder[FOLDER_CCH]; /* profile whose shortcut and pin state is cached */
     BOOL         onDesktop;
     BOOL         pinned;
@@ -76,6 +79,13 @@ typedef struct MainState {
     HANDLE       shellWork;        /* the thread writing shortcuts and pins in a new language */
 } MainState;
 
+#ifdef STUDIO_PREVIEW
+#define MANAGER_SUFFIX L".StudioPortable"
+static BOOL PreviewBuild(void) {return TRUE;}
+#else
+#define MANAGER_SUFFIX L""
+static BOOL PreviewBuild(void) {return FALSE;}
+#endif
 static MainState g_manager;
 static volatile LONG g_outside;   /* CHANGE_* not handled yet: set by the thread, taken by the window */
 
@@ -149,9 +159,10 @@ static void UpdateRow(int i)
 {
     const Profile *p = &g_manager.profiles.items[i];
     WCHAR text[MAX_PATH];
-    ListView_SetItemText(g_manager.list, i, 0, (LPWSTR)p->name);
+    StringCchPrintfW(text, ARRAYSIZE(text), L"%s\t%s", p->name, p->running ? TR(L"Running") : TR(L"Closed"));
+    ListView_SetItemText(g_manager.list, i, 0, text);
     ListView_SetItemText(g_manager.list, i, 1,
-                         (LPWSTR)TR(Theme_ProfileRole(p->isStock, Core_EqualsI(p->folder, g_manager.profiles.defaultFolder))));
+                         (LPWSTR)TR(Theme_ProfileRole(FALSE, Core_EqualsI(p->folder, g_manager.profiles.defaultFolder))));
     StringCchPrintfW(text, ARRAYSIZE(text), L"%%APPDATA%%\\%s", p->folder);
     ListView_SetItemText(g_manager.list, i, 2, text);
 }
@@ -187,6 +198,14 @@ static void RebuildImages(int *rowImages)
 void Gui_LayoutProfileColumns(HWND list)
 {
     int profileWidth, roleWidth, dataMinimum;
+    if(GetWindowLongW(list,GWL_STYLE)&LVS_NOCOLUMNHEADER) {
+        RECT client;
+        GetClientRect(list,&client);
+        Theme_SetColumnWidth(list,1,0);
+        Theme_SetColumnWidth(list,2,0);
+        Theme_SetColumnWidth(list,0,max(1,client.right-1));
+        return;
+    }
     int actualProfile = ListView_GetColumnWidth(list, 0), actualRole = ListView_GetColumnWidth(list, 1);
     Theme_ProfileColumnWidths(list, &profileWidth, &roleWidth, &dataMinimum);
     if (Theme_ColumnResizeIsManual(list, 0)) profileWidth = actualProfile;
@@ -235,6 +254,10 @@ static void FillList(const WCHAR *select)
     BOOL selectionMoved = select && select[0] && Profiles_Find(&g_manager.profiles, select) < 0;
     SendMessageW(g_manager.list, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(g_manager.list);
+    /* A click in whitespace may clear selection and disable the default
+     * button. Individual rows remain launchable while Claude is available. */
+    if (g_manager.pkg.found) SetPropW(g_manager.list, L"StudioCanOpen", (HANDLE)(INT_PTR)1);
+    else RemovePropW(g_manager.list, L"StudioCanOpen");
     RebuildImages(rowImages);
     for (i = 0; i < g_manager.profiles.count; i++) {
         ZeroMemory(&item, sizeof item);
@@ -262,7 +285,7 @@ static BOOL SameProfileRows(const ProfileList *a, const ProfileList *b)
     if (a->count != b->count) return FALSE;
     for (i = 0; i < a->count; i++) {
         if (!Core_EqualsI(a->items[i].folder, b->items[i].folder) || wcscmp(a->items[i].name, b->items[i].name) != 0 ||
-            a->items[i].color != b->items[i].color)
+            a->items[i].color != b->items[i].color || memcmp(&a->items[i].art, &b->items[i].art, sizeof(IconSpec)))
             return FALSE;
     }
     return TRUE;
@@ -279,6 +302,19 @@ static void ShortVersion(WCHAR *out, size_t cch)
     if (n > 2 && out[n - 2] == L'.' && out[n - 1] == L'0') out[n - 2] = 0;
 }
 
+/* A moved portable copy keeps the same ProgID. The previous location
+ * must not be reported as ready when Windows will still open that path. */
+static BOOL LinksReady(void)
+{
+    WCHAR exe[MAX_PATH], expected[MAX_PATH + 32], registered[MAX_PATH + 32];
+    if (Handler_UserChoice() != USERCHOICE_OURS) return FALSE;
+    if (!PreviewBuild()) return TRUE;
+    return Util_SelfExe(exe, ARRAYSIZE(exe)) &&
+           SUCCEEDED(StringCchPrintfW(expected, ARRAYSIZE(expected), L"\"%s\" --url \"%%1\"", exe)) &&
+           Util_RegGetString(HKEY_CURRENT_USER, REG_PROGID L"\\shell\\open\\command", NULL, registered, ARRAYSIZE(registered)) &&
+           Core_EqualsI(expected, registered);
+}
+
 static void UpdateStatus(void)
 {
     WCHAR text[256], version[32];
@@ -289,11 +325,11 @@ static void UpdateStatus(void)
     if (!g_manager.pkg.found) {
         StringCchCopyW(text, ARRAYSIZE(text), TR(L"Claude Desktop is not installed."));
         action = STATUS_ACTION_GET_CLAUDE;
-    } else if (Handler_UserChoice() != USERCHOICE_OURS) {
+    } else if (!LinksReady()) {
         StringCchPrintfW(text, ARRAYSIZE(text), TR(L"Claude Desktop %s \x00B7 claude:// links are not set up yet"), version);
         action = STATUS_ACTION_SET_UP_LINKS;
     } else {
-        StringCchPrintfW(text, ARRAYSIZE(text), TR(L"Claude Desktop %s \x00B7 claude:// links are routed correctly"), version);
+        StringCchPrintfW(text, ARRAYSIZE(text), TR(L"Claude Desktop %s \x00B7 Ask every time"), version);
     }
     SetTextIfChanged(IDC_STATUS, text);
     SetTextIfChanged(IDC_STATUS_ACTION, TR(Theme_MainCaption(IDC_STATUS_ACTION, action != STATUS_ACTION_GET_CLAUDE)));
@@ -368,7 +404,9 @@ static void UpdateButtons(void)
     EnableControl(IDC_OPEN, p && g_manager.pkg.found);
     EnableControl(IDC_NEW, g_manager.profiles.count < MAX_PROFILES);
     EnableControl(IDC_EDIT, p != NULL);
-    EnableControl(IDC_DELETE, p && !p->isStock);
+    EnableControl(IDC_DELETE, p != NULL);
+    SetTextIfChanged(IDC_DELETE, TR(Theme_SessionsCaption(SESSIONS_ACTIONS)));
+    SetTextIfChanged(IDC_LANGUAGE, TR(L"Settings"));
     EnableControl(IDC_DEFAULT, p && !isDefault);
     EnableControl(IDC_SC_DESKTOP, p && !g_manager.onDesktop);
     EnableControl(IDC_SC_SAVEAS, p != NULL);
@@ -488,7 +526,7 @@ static void Refresh(BOOL rescanPackage)
     if (p) StringCchCopyW(selected, ARRAYSIZE(selected), p->folder);
     if (rescanPackage) Claude_FindPackage(&g_manager.pkg);
     Profiles_Load(&fresh, &g_manager.pkg);
-    if (rescanPackage) HealIcons(&fresh);
+    if (rescanPackage && !PreviewBuild()) HealIcons(&fresh);
     sameRows = SameProfileRows(&fresh, &g_manager.profiles) && hadClaude == g_manager.pkg.found;
     g_manager.profiles = fresh;
     if (sameRows) UpdateRowsAndButtons();
@@ -524,7 +562,9 @@ static DWORD WINAPI ApplyLanguageWork(void *param)
 
 static void StartLanguageWork(void)
 {
-    LanguageWork *work = (LanguageWork *)HeapAlloc(GetProcessHeap(), 0, sizeof *work);
+    LanguageWork *work;
+    if (PreviewBuild()) return;
+    work = (LanguageWork *)HeapAlloc(GetProcessHeap(), 0, sizeof *work);
     if (work) {
         work->pkg = g_manager.pkg;
         work->profiles = g_manager.profiles;
@@ -556,10 +596,9 @@ typedef struct ProfileDialog {
     BOOL           openNow;
     BOOL           startup;
     BOOL           copy;
-    HICON          preview;
-    WCHAR          previewInitial;   /* what `preview` shows, so typing redraws it only when this changes */
-    int            previewColor;
-    int            previewSize;
+    IconData       art;
+    IconPreview   *preview;
+    WCHAR          shownInitial;
 } ProfileDialog;
 
 /* The "Copy settings from" check box: a long profile name is cut (with an
@@ -615,23 +654,51 @@ static BOOL ValidateProfileDialog(HWND dialog, ProfileDialog *state, BOOL showEr
 static void UpdatePreview(HWND dialog, ProfileDialog *state)
 {
     Profile sample;
-    HICON icon;
-    int color = (int)SendDlgItemMessageW(dialog, IDC_P_COLOR, CB_GETCURSEL, 0, 0), size;
-    WCHAR initial;
+    int size;
     ZeroMemory(&sample, sizeof sample);
     GetDlgItemTextW(dialog, IDC_P_NAME, sample.name, ARRAYSIZE(sample.name));
-    sample.color = color >= 0 && color < PALETTE_SIZE ? color : 0;
+    state->shownInitial=Icons_ProfileInitial(sample.name);
+    sample.color=state->color;
     size = MulDiv(PREVIEW_ICON_DIPS, (int)GetDpiForWindow(dialog), 96);
-    initial = Icons_ProfileInitial(sample.name);
-    if (state->preview && state->previewInitial == initial && state->previewColor == sample.color && state->previewSize == size)
-        return;
-    icon = Icons_Create(&g_manager.pkg, &sample, size);
-    SendDlgItemMessageW(dialog, IDC_P_PREVIEW, STM_SETICON, (WPARAM)icon, 0);
-    if (state->preview) DestroyIcon(state->preview);
-    state->preview = icon;
-    state->previewInitial = initial;
-    state->previewColor = sample.color;
-    state->previewSize = size;
+    sample.art=state->art.spec;
+    sample.draftPixels=state->art.pixels;
+    for(int swatch=0;swatch<PALETTE_SIZE;swatch++){
+        HWND option=GetDlgItem(dialog,IDC_SWATCH+swatch);
+        EnableWindow(option,sample.art.mode!=3);
+        InvalidateRect(option,NULL,FALSE);
+    }
+    Preview_Request(state->preview,&sample,size);
+}
+
+/* Keep the optional rows contiguous. The general dialog fitter skips the
+ * swatches, so this dialog also owns its footer and DPI transitions. */
+static void PlaceProfileOption(HWND dialog,int id,int x,int y,int width,int height)
+{
+    RECT b={x,y,x+width,y+height};
+    MapDialogRect(dialog,&b);
+    MoveWindow(GetDlgItem(dialog,id),b.left,b.top,b.right-b.left,b.bottom-b.top,FALSE);
+}
+static void FitProfileOptions(HWND dialog)
+{
+    static const int rows[]={IDC_P_STARTUP,IDC_P_COPY,IDC_P_OPEN};
+    int y=102;
+    RECT client,frame,dlu;
+    size_t i;
+    for(i=0;i<ARRAYSIZE(rows);i++){
+        if(!(GetWindowLongW(GetDlgItem(dialog,rows[i]),GWL_STYLE)&WS_VISIBLE))continue;
+        PlaceProfileOption(dialog,rows[i],14,y,276,15);
+        y+=18;
+    }
+    y+=8;
+    PlaceProfileOption(dialog,IDCANCEL,108,y,73,19);
+    PlaceProfileOption(dialog,IDOK,186,y,104,19);
+    GetClientRect(dialog,&client);
+    GetWindowRect(dialog,&frame);
+    SetRect(&dlu,0,0,304,y+30);
+    MapDialogRect(dialog,&dlu);
+    SetWindowPos(dialog,NULL,0,0,frame.right-frame.left,frame.bottom-frame.top-client.bottom+dlu.bottom,
+                 SWP_NOZORDER|SWP_NOMOVE|SWP_NOACTIVATE);
+    RedrawWindow(dialog,NULL,NULL,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
 }
 
 static INT_PTR CALLBACK ProfileProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
@@ -642,11 +709,17 @@ static INT_PTR CALLBACK ProfileProc(HWND dialog, UINT message, WPARAM wp, LPARAM
     switch (message) {
     case WM_INITDIALOG:
         state = (ProfileDialog *)lp;
+        state->preview=Preview_New(dialog,&g_manager.pkg);
         SetWindowLongPtrW(dialog, DWLP_USER, lp);
         SetWindowTextW(dialog, state->existing ? TR(L"Edit profile") : TR(L"New profile"));
+        SetDlgItemTextW(dialog,IDOK,state->existing?TR(L"Save changes"):TR(L"Create profile"));
+        for(i=0;i<PALETTE_SIZE;i++){
+            SetDlgItemTextW(dialog,IDC_SWATCH+i,TR(g_ColorNames[i]));
+            Theme_TrackTile(GetDlgItem(dialog,IDC_SWATCH+i));
+        }
         SendDlgItemMessageW(dialog, IDC_P_NAME, EM_LIMITTEXT, state->existing ? MAX_LABEL : MAX_NAME, 0);
-        for (i = 0; i < PALETTE_SIZE; i++) SendDlgItemMessageW(dialog, IDC_P_COLOR, CB_ADDSTRING, 0, (LPARAM)TR(g_ColorNames[i]));
-        SendDlgItemMessageW(dialog, IDC_P_COLOR, CB_SETCURSEL, (WPARAM)(state->color >= 0 && state->color < PALETTE_SIZE ? state->color : 0), 0);
+        if(state->existing)Art_Read(state->existing->folder,&state->art);
+        else {state->art.spec.mode=1;state->art.spec.tint=1;}
         if (state->existing) SetDlgItemTextW(dialog, IDC_P_NAME, state->existing->name);
         CheckDlgButton(dialog, IDC_P_STARTUP, state->startup ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(dialog, IDC_P_OPEN, state->openNow ? BST_CHECKED : BST_UNCHECKED);
@@ -654,6 +727,7 @@ static INT_PTR CALLBACK ProfileProc(HWND dialog, UINT message, WPARAM wp, LPARAM
         ShowWindow(GetDlgItem(dialog, IDC_P_OPEN), !state->existing && g_manager.pkg.found ? SW_SHOW : SW_HIDE);
         if (!state->existing && state->copyFrom) SetCopyLabel(GetDlgItem(dialog, IDC_P_COPY), state->copyFrom->name);
         else ShowWindow(GetDlgItem(dialog, IDC_P_COPY), SW_HIDE);
+        FitProfileOptions(dialog);
         ValidateProfileDialog(dialog, state, FALSE);
         UpdatePreview(dialog, state);
         SendDlgItemMessageW(dialog, IDC_P_NAME, EM_SETSEL, 0, -1);
@@ -661,22 +735,48 @@ static INT_PTR CALLBACK ProfileProc(HWND dialog, UINT message, WPARAM wp, LPARAM
         PostMessageW(dialog, WM_APP_FIT_NAMES, 0, 0);   /* Ui_Dialog fits the dialog after this message */
         return FALSE;
 
+    case WM_ICON_READY:
+        if(state)Preview_Display(state->preview,GetDlgItem(dialog,IDC_P_PREVIEW));
+        return TRUE;
+    case WM_DRAWITEM:
+        if(state && wp>=IDC_SWATCH && wp<IDC_SWATCH+PALETTE_SIZE){
+            int selected=state->art.spec.tint?state->color:-1;
+            Theme_Swatch((DRAWITEMSTRUCT *)lp,(int)wp-IDC_SWATCH,selected);
+            return TRUE;
+        }
+        break;
     case WM_COMMAND:
         if (!state) break;
+        if(LOWORD(wp)>=IDC_SWATCH && LOWORD(wp)<IDC_SWATCH+PALETTE_SIZE && HIWORD(wp)==BN_CLICKED){
+            state->color=LOWORD(wp)-IDC_SWATCH;
+            state->art.spec.tint=1;
+            UpdatePreview(dialog,state);
+            return TRUE;
+        }
         switch (LOWORD(wp)) {
         case IDC_P_NAME:
             if (HIWORD(wp) == EN_CHANGE) {
+                WCHAR name[LABEL_CCH];
                 ValidateProfileDialog(dialog, state, TRUE);
-                UpdatePreview(dialog, state);
+                GetDlgItemTextW(dialog,IDC_P_NAME,name,ARRAYSIZE(name));
+                if((state->art.spec.mode==3 || (!state->art.spec.mode && !state->art.spec.letter)) &&
+                   Icons_ProfileInitial(name)!=state->shownInitial)UpdatePreview(dialog,state);
             }
             return TRUE;
-        case IDC_P_COLOR:
-            if (HIWORD(wp) == CBN_SELCHANGE) UpdatePreview(dialog, state);
+        case IDC_P_PREVIEW:
+            if(HIWORD(wp)!=STN_CLICKED)break;
+            /* Fall through. */
+        case IDC_STUDIO: {
+            Profile temp={0};
+            if(state->existing)temp=*state->existing;
+            GetDlgItemTextW(dialog,IDC_P_NAME,temp.name,ARRAYSIZE(temp.name));
+            temp.color=state->color;
+            Studio_Edit(dialog,&state->art,&temp,&state->color,&g_manager.pkg);
+            UpdatePreview(dialog,state);
             return TRUE;
+        }
         case IDOK:
-            if (!ValidateProfileDialog(dialog, state, TRUE)) return TRUE;
-            i = (int)SendDlgItemMessageW(dialog, IDC_P_COLOR, CB_GETCURSEL, 0, 0);
-            state->color = i >= 0 && i < PALETTE_SIZE ? i : 0;
+            if(!ValidateProfileDialog(dialog,state,TRUE))return TRUE;
             state->openNow = IsDlgButtonChecked(dialog, IDC_P_OPEN) == BST_CHECKED;
             state->startup = IsDlgButtonChecked(dialog, IDC_P_STARTUP) == BST_CHECKED;
             state->copy = !state->existing && state->copyFrom && IsDlgButtonChecked(dialog, IDC_P_COPY) == BST_CHECKED;
@@ -689,7 +789,12 @@ static INT_PTR CALLBACK ProfileProc(HWND dialog, UINT message, WPARAM wp, LPARAM
         break;
 
     case WM_CTLCOLORSTATIC:
-        return Theme_CtlColor(message, wp, lp, IDC_P_FOLDER);
+        {
+            INT_PTR brush=Theme_CtlColor(message,wp,lp,IDC_P_FOLDER);
+            if(brush && GetDlgCtrlID((HWND)lp)==IDC_P_ERROR)
+                SetTextColor((HDC)wp,Theme_IsDark()?RGB(255,157,150):RGB(170,38,33));
+            return brush;
+        }
 
     case WM_DPICHANGED:
         PostMessageW(dialog, WM_APP_FIT_NAMES, 0, 0);
@@ -697,6 +802,7 @@ static INT_PTR CALLBACK ProfileProc(HWND dialog, UINT message, WPARAM wp, LPARAM
 
     case WM_APP_FIT_NAMES:
         if (state) {
+            FitProfileOptions(dialog);
             if (!state->existing && state->copyFrom) SetCopyLabel(GetDlgItem(dialog, IDC_P_COPY), state->copyFrom->name);
             UpdatePreview(dialog, state);
         }
@@ -704,7 +810,7 @@ static INT_PTR CALLBACK ProfileProc(HWND dialog, UINT message, WPARAM wp, LPARAM
 
     case WM_DESTROY:
         if (state && state->preview) {
-            DestroyIcon(state->preview);
+            Preview_Close(state->preview);
             state->preview = NULL;
         }
         break;
@@ -887,6 +993,8 @@ static void DoNew(void)
         Ui_Message(g_manager.dlg, MB_ICONWARNING, L"%s", error);
         return;
     }
+    if (dialog.art.spec.mode < 2) { dialog.art.spec.image = 0; ZeroMemory(dialog.art.pixels, sizeof dialog.art.pixels); }
+    if (!Art_Save(folder, &dialog.art)) Ui_Message(g_manager.dlg, MB_ICONWARNING, TR(L"The profile could not be saved."));
     Refresh(FALSE);
     i = Profiles_Find(&g_manager.profiles, folder);
     if (i < 0) {
@@ -902,7 +1010,7 @@ static void DoNew(void)
     if (dialog.openNow && !StateChangesBlocked()) OpenProfile(&created);
 }
 
-static void DoEdit(void)
+static void DoEdit(BOOL studio)
 {
     const Profile *selected = SelectedProfile();
     Profile before, after;
@@ -915,19 +1023,25 @@ static void DoEdit(void)
     dialog.existing = &before;
     dialog.color = before.color;
     dialog.startup = atStartup = Shortcut_IsAtStartup(&before);
-    if (Ui_Dialog(g_manager.dlg, IDD_PROFILE, ProfileProc, (LPARAM)&dialog) != IDOK || StateChangesBlocked()) return;
+    if(studio){
+        Art_Read(before.folder,&dialog.art);
+        if(!Studio_Edit(g_manager.dlg,&dialog.art,&before,&dialog.color,&g_manager.pkg) || StateChangesBlocked())return;
+        StringCchCopyW(dialog.name,ARRAYSIZE(dialog.name),before.name);
+    } else if (Ui_Dialog(g_manager.dlg, IDD_PROFILE, ProfileProc, (LPARAM)&dialog) != IDOK || StateChangesBlocked()) return;
     FinishShellWork();
-    if (!Profiles_Update(before.folder, dialog.name, dialog.color)) {
+    if (dialog.art.spec.mode < 2) { dialog.art.spec.image = 0; ZeroMemory(dialog.art.pixels, sizeof dialog.art.pixels); }
+    if (((!studio || dialog.color!=before.color) && !Profiles_Update(before.folder, dialog.name, dialog.color)) || !Art_Save(before.folder, &dialog.art)) {
         Ui_Message(g_manager.dlg, MB_ICONERROR, TR(L"The profile could not be saved."));
         return;
     }
     after = before;
     StringCchCopyW(after.name, ARRAYSIZE(after.name), dialog.name);
     after.color = dialog.color;
+    after.art = dialog.art.spec;
     /* The list shows the new name and color first; its shortcuts and pins follow. */
     Refresh(FALSE);
     ShowChanges();
-    if ((wcscmp(before.name, after.name) != 0 || before.color != after.color) &&
+    if ((wcscmp(before.name, after.name) != 0 || before.color != after.color || memcmp(&before.art, &after.art, sizeof before.art)) &&
         Icons_Ensure(&g_manager.pkg, &after, icon, ARRAYSIZE(icon)))
         ApplyBadge(&before, &after, icon);
     if (dialog.startup != atStartup) SetProfileStartup(&after, dialog.startup);
@@ -1039,8 +1153,7 @@ static void DoPinTaskbar(void)
 
 /* The profiles and the sessions share the window: Sessions swaps them, and
  * becomes "< Back" in the same place. */
-static const int kProfileControls[] = { IDC_LIST, IDC_OPEN, IDC_NEW, IDC_EDIT, IDC_DELETE, IDC_DEFAULT, IDC_NOTE,
-                                        IDC_SC_GROUP, IDC_SC_DESKTOP, IDC_SC_SAVEAS, IDC_SC_PIN, IDC_SC_START };
+static const int kProfileControls[] = { IDC_LIST, IDC_NEW, IDC_HEADING };
 
 static const WCHAR *SessionsButtonCaption(BOOL sessionsShown)
 {
@@ -1060,8 +1173,37 @@ void Gui_ShowSessions(HWND dialog, const ClaudePackage *package, BOOL showSessio
         FocusView(dialog, FALSE);
         SessionsView_Leave();
     }
+    ShowWindow(GetDlgItem(dialog,IDC_ABOUT),showSessions?SW_SHOW:SW_HIDE);
+    ShowWindow(GetDlgItem(dialog,IDCANCEL),showSessions?SW_SHOW:SW_HIDE);
+    if(showSessions && !IsZoomed(dialog)){
+        SIZE minClient;
+        RECT client,frame;
+        MONITORINFO m={sizeof m};
+        g_manager.profilesDpi = 0;
+        if(Theme_MainMinimum(dialog,&minClient) && GetClientRect(dialog,&client) && GetWindowRect(dialog,&frame) &&
+           GetMonitorInfoW(MonitorFromWindow(dialog,MONITOR_DEFAULTTONEAREST),&m)){
+            int width=min(m.rcWork.right-m.rcWork.left,frame.right-frame.left+max(0,minClient.cx-client.right));
+            int height=min(m.rcWork.bottom-m.rcWork.top,frame.bottom-frame.top+max(0,minClient.cy-client.bottom));
+            g_manager.profilesFrame.cx = frame.right-frame.left;
+            g_manager.profilesFrame.cy = frame.bottom-frame.top;
+            g_manager.sessionsFrame.cx = width;
+            g_manager.sessionsFrame.cy = height;
+            g_manager.profilesDpi = GetDpiForWindow(dialog);
+            SetWindowPos(dialog,NULL,min(frame.left,m.rcWork.right-width),min(frame.top,m.rcWork.bottom-height),width,height,SWP_NOZORDER|SWP_NOACTIVATE);
+        }
+    } else if (!showSessions) {
+        RECT frame;
+        /* Undo only our automatic expansion. Keep any deliberate resize. */
+        if (!IsZoomed(dialog) && g_manager.profilesDpi == GetDpiForWindow(dialog) &&
+            GetWindowRect(dialog,&frame) && frame.right-frame.left == g_manager.sessionsFrame.cx &&
+            frame.bottom-frame.top == g_manager.sessionsFrame.cy)
+            SetWindowPos(dialog, NULL, 0, 0, g_manager.profilesFrame.cx, g_manager.profilesFrame.cy,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        g_manager.profilesDpi = 0;
+    }
     SetDlgItemTextW(dialog, IDC_SESSIONS, SessionsButtonCaption(showSessions));
     Theme_LayoutMain(dialog);
+    if (!showSessions) LayoutColumns();
     SessionsView_Resize();
 }
 
@@ -1363,12 +1505,29 @@ static void Close(HWND dialog)
     EndDialog(dialog, 0);
 }
 
+/* Shared by the visible setup action and the settings menu. Windows
+ * owns the default choice, even when the portable copy changes folders. */
+static void OpenLinkSettings(void)
+{
+    WCHAR exe[MAX_PATH];
+    if (!Util_SelfExe(exe, ARRAYSIZE(exe)) || !Handler_Register(exe)) {
+        Ui_Message(g_manager.dlg, MB_ICONERROR, TR(APP_NAME L" could not be registered as an app for claude:// links."));
+        return;
+    }
+    if (!Util_OpenUrl(HANDLER_SETTINGS)) Util_OpenUrl(L"ms-settings:defaultapps");
+    UpdateStatus();
+}
+
 /* Only the user can make Claude Desktop Profiles Manager the app for
  * claude:// links, in Windows' own chooser: say what to pick, then let Windows
  * ask. */
 static void SetUpLinks(void)
 {
     WCHAR exe[MAX_PATH];
+    if (PreviewBuild()) {
+        OpenLinkSettings();
+        return;
+    }
     if (!g_manager.pkg.found || Handler_UserChoice() == USERCHOICE_OURS) return;
     if (!Ui_Ask(g_manager.dlg, IDI_INFORMATION,
                 TR(L"Windows now asks which app opens claude:// links.\n\n"
@@ -1465,11 +1624,11 @@ static void DoLanguage(void)
     if (StateChangesBlocked()) return;
     menu = CreatePopupMenu();
     if (!menu) return;
-    AppendMenuW(menu, MF_STRING | (Localize_CurrentLanguage() < 0 ? MF_CHECKED : 0), 1, Localize_LanguageName(-1));
+    AppendMenuW(menu, MF_STRING, 1, Localize_LanguageName(-1));
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     for (i = 0; i < Localize_LanguageCount(); i++)
-        AppendMenuW(menu, MF_STRING | (Localize_CurrentLanguage() == i ? MF_CHECKED : 0),
-                    (UINT_PTR)(i + 2), Localize_LanguageName(i));
+        AppendMenuW(menu, MF_STRING, (UINT_PTR)(i + 2), Localize_LanguageName(i));
+    CheckMenuRadioItem(menu, 1, (UINT)Localize_LanguageCount()+1, (UINT)(Localize_CurrentLanguage()+2), MF_BYCOMMAND);
     GetWindowRect(GetDlgItem(g_manager.dlg, IDC_LANGUAGE), &button);
     command = Theme_TrackDropDown(g_manager.dlg, menu, &button);
     DestroyMenu(menu);
@@ -1482,6 +1641,8 @@ static void DoLanguage(void)
         return;
     }
     Localize_Window(g_manager.dlg);
+    if (PreviewBuild()) SetWindowTextW(g_manager.dlg, HANDLER_NAME);
+    SetTextIfChanged(IDC_HEADING,TR(L"Claude profiles"));
     Theme_Apply(g_manager.dlg);
     SetColumnTitles();
     SetTextIfChanged(IDC_SESSIONS, SessionsButtonCaption(SessionsView_Shown()));
@@ -1648,12 +1809,104 @@ BOOL Gui_MainWindowGeometry(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
+static void ShowActions(BOOL settings)
+{
+    const Profile *selected = SelectedProfile();
+    WCHAR folder[FOLDER_CCH] = L"";
+    HMENU menu = CreatePopupMenu();
+    RECT anchor;
+    UINT action;
+    if (!menu) return;
+    if (!settings && !selected) { DestroyMenu(menu); return; }
+    if (settings) {
+        AppendMenuW(menu, MF_STRING, IDC_LANGUAGE, TR(Theme_MainCaption(IDC_LANGUAGE, 0)));
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(menu,MF_STRING,IDC_STATUS_ACTION,TR(Theme_MainCaption(IDC_STATUS_ACTION,1)));
+        AppendMenuW(menu,MF_STRING,IDC_TRY_PICKER,TR(L"Preview picker"));
+        if (!PreviewBuild()) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(menu, MF_STRING, IDC_UNINSTALL, TR(Theme_MainCaption(IDC_UNINSTALL, 0)));
+        }
+    } else if (selected) {
+        static const int ids[] = { IDC_EDIT, IDC_DEFAULT, IDC_SC_DESKTOP, IDC_SC_SAVEAS, IDC_SC_PIN, IDC_SC_START };
+        size_t i;
+        StringCchCopyW(folder, ARRAYSIZE(folder), selected->folder);
+        for (i=0; i<ARRAYSIZE(ids); ++i) {
+            WCHAR text[160];
+            if (i == 1) AppendMenuW(menu, MF_STRING, IDC_STUDIO, TR(L"Icon studio"));
+            if (i == 2) AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+            GetDlgItemTextW(g_manager.dlg, ids[i], text, ARRAYSIZE(text));
+            AppendMenuW(menu, MF_STRING | (IsWindowEnabled(GetDlgItem(g_manager.dlg, ids[i])) ? 0 : MF_GRAYED),
+                        (UINT_PTR)ids[i], text);
+        }
+        if (!selected->isStock) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(menu, MF_STRING, IDC_DELETE, TR(Theme_MainCaption(IDC_DELETE, 0)));
+        }
+    }
+    GetWindowRect(GetDlgItem(g_manager.dlg, settings ? IDC_LANGUAGE : IDC_DELETE), &anchor);
+    if(!settings){
+        RECT row;
+        int index=ListView_GetNextItem(g_manager.list,-1,LVNI_SELECTED);
+        if(index>=0 && ListView_GetItemRect(g_manager.list,index,&row,LVIR_BOUNDS)){
+            GetClientRect(g_manager.list,&anchor);
+            anchor.left=anchor.right-MulDiv(54,(int)GetDpiForWindow(g_manager.list),96);
+            anchor.top=row.top;anchor.bottom=row.bottom;
+            MapWindowPoints(g_manager.list,NULL,(POINT *)&anchor,2);
+        }
+    }
+    action = Theme_TrackDropDown(g_manager.dlg, menu, &anchor);
+    DestroyMenu(menu);
+    if (!action || StateChangesBlocked()) return;
+    if (!settings && (!SelectedProfile() || !Core_EqualsI(folder, SelectedProfile()->folder))) return;
+    switch (action) {
+    case IDC_STATUS_ACTION: OpenLinkSettings(); break;
+    case IDC_TRY_PICKER:
+        /* Exercise the same picker with no link or profile launch. */
+        Picker_Choose(&g_manager.pkg,&g_manager.profiles,-1,FALSE);
+        break;
+    case IDC_DELETE: DoDelete(); break;
+    case IDC_LANGUAGE: DoLanguage(); break;
+    case IDC_UNINSTALL: DoUninstall(); break;
+    default: SendMessageW(g_manager.dlg, WM_COMMAND, action, 0); break;
+    }
+}
+
+/* Let Windows track hover and request localized text when the tip opens,
+ * so switching languages or returning from Sessions never leaves a stale tip. */
+static HWND ToolbarTips(HWND dialog)
+{
+    static const int controls[] = { IDC_SESSIONS, IDC_LANGUAGE };
+    HWND tips = CreateWindowExW(WS_EX_NOACTIVATE, TOOLTIPS_CLASSW, NULL, WS_POPUP | TTS_ALWAYSTIP,
+                               CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+                               dialog, NULL, g_hInst, NULL);
+    TOOLINFOW tool = { sizeof tool };
+    size_t i;
+    if (!tips) return NULL;
+    tool.hwnd = dialog;
+    tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    tool.lpszText = LPSTR_TEXTCALLBACKW;
+    for (i = 0; i < ARRAYSIZE(controls); ++i) {
+        tool.uId = (UINT_PTR)GetDlgItem(dialog, controls[i]);
+        SendMessageW(tips, TTM_ADDTOOLW, 0, (LPARAM)&tool);
+    }
+    return tips;
+}
+
 static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
 {
     switch (message) {
-    case WM_INITDIALOG:
+    case WM_INITDIALOG: {
+        static const int collapsed[] = { IDC_OPEN, IDC_DELETE, IDC_EDIT, IDC_NOTE, IDC_ABOUT, IDCANCEL, IDC_DEFAULT, IDC_UNINSTALL, IDC_SC_GROUP, IDC_SC_DESKTOP, IDC_SC_SAVEAS, IDC_SC_PIN, IDC_SC_START };
+        size_t hidden;
+        for (hidden = 0; hidden < ARRAYSIZE(collapsed); ++hidden) ShowWindow(GetDlgItem(dialog, collapsed[hidden]), SW_HIDE);
         g_manager.dlg = dialog;
         Localize_Window(dialog);
+        SetDlgItemTextW(dialog,IDC_HEADING,TR(L"Claude profiles"));
+        {
+            HWND status = GetDlgItem(dialog, IDC_STATUS);
+            SetWindowLongW(status, GWL_STYLE, (GetWindowLongW(status, GWL_STYLE) & ~SS_TYPEMASK) | SS_LEFT);
+        }
         g_manager.list = GetDlgItem(dialog, IDC_LIST);
         g_manager.groupColor = -1;
         SetIcons(dialog);
@@ -1661,6 +1914,8 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
         AddColumns();
         Theme_SmoothView(g_manager.list);
         SessionsView_Init(dialog);
+        g_manager.toolbarTips = ToolbarTips(dialog);
+        Theme_SetStrong(GetDlgItem(dialog, IDC_OPEN));
         Theme_SetStrong(GetDlgItem(dialog, IDC_SESSIONS));   /* it leads to the other view */
         Theme_Apply(dialog);
         Theme_RememberLayout(dialog);
@@ -1668,8 +1923,12 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
         Claude_FindPackage(&g_manager.pkg);
         Profiles_Load(&g_manager.profiles, &g_manager.pkg);
         SessionsView_SetProfiles(&g_manager.profiles);
-        TaskbarPin_RepairOurs();
-        HealIcons(&g_manager.profiles);
+        if(!PreviewBuild()){
+            TaskbarPin_RepairOurs();
+            HealIcons(&g_manager.profiles);
+        } else {
+            SetWindowTextW(dialog, HANDLER_NAME);
+        }
         FillList(NULL);
         UpdateStatus();
         ReflowMain();
@@ -1683,10 +1942,11 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
         } else if (lp == GUI_SET_UP_LINKS) {
             PostMessageW(dialog, WM_APP_SETUPLINKS, 0, 0);
         }
-        if (lp != GUI_UNINSTALL) Update_Check(dialog, WM_APP_UPDATE);
+        /* A local fork must not replace itself with the upstream release. */
         if (g_manager.readyEvent) SetEvent(g_manager.readyEvent);   /* a second launch can now find this window */
         SetFocus(g_manager.list);
         return FALSE;
+    }
 
     case WM_SHOWWINDOW:
         if (wp && !g_manager.uninstallOnly) SessionsView_Warm(&g_manager.profiles);
@@ -1734,6 +1994,20 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
 
     case WM_NOTIFY: {
         const NMHDR *header = (const NMHDR *)lp;
+        if (header->hwndFrom == g_manager.toolbarTips && header->code == TTN_GETDISPINFOW) {
+            NMTTDISPINFOW *tip = (NMTTDISPINFOW *)lp;
+            WCHAR *arrow;
+            GetWindowTextW((HWND)header->idFrom, tip->szText, ARRAYSIZE(tip->szText));
+            arrow = wcsstr(tip->szText, L"  >");
+            if (arrow) *arrow = 0;
+            for(arrow=tip->szText;*arrow;){
+                if(*arrow==L'&')memmove(arrow,arrow+1,wcslen(arrow)*sizeof *arrow);
+                else ++arrow;
+            }
+            tip->lpszText = tip->szText;
+            if (Localize_IsRTL()) tip->uFlags |= TTF_RTLREADING;
+            return TRUE;
+        }
         if (header->idFrom == IDC_ABOUT && (header->code == NM_CLICK || header->code == NM_RETURN)) {
             Util_OpenUrl(APP_AUTHOR_URL);   /* the only link there */
             return TRUE;
@@ -1751,10 +2025,25 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
              * follow once, when the list is done. */
             if ((change->uChanged & LVIF_STATE) && ((change->uNewState ^ change->uOldState) & LVIS_SELECTED))
                 PostOnce(&g_manager.selectionPending, WM_APP_SELECTION);
+        } else if (header->code == NM_CLICK) {
+            const NMITEMACTIVATE *hit=(const NMITEMACTIVATE *)lp;
+            RECT r;
+            int dpi=(int)GetDpiForWindow(dialog);
+            GetClientRect(g_manager.list,&r);
+            if(hit->iItem>=0 && hit->ptAction.x>=r.right-MulDiv(146,dpi,96)){
+                ListView_SetItemState(g_manager.list,hit->iItem,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+                UpdateButtons();
+                if(hit->ptAction.x>=r.right-MulDiv(54,dpi,96))ShowActions(FALSE);
+                else if(g_manager.pkg.found)DoOpen();
+            }
         } else if (header->code == NM_DBLCLK) {
-            if (((const NMITEMACTIVATE *)lp)->iItem >= 0) DoOpen();
+            RECT r;GetClientRect(g_manager.list,&r);
+            if (((const NMITEMACTIVATE *)lp)->iItem >= 0 && ((const NMITEMACTIVATE *)lp)->ptAction.x <
+                r.right-MulDiv(146,(int)GetDpiForWindow(dialog),96)) DoOpen();
         } else if (header->code == LVN_KEYDOWN) {
             if (((const NMLVKEYDOWN *)lp)->wVKey == VK_DELETE) DoDelete();
+            if (((const NMLVKEYDOWN *)lp)->wVKey == VK_F2) DoEdit(FALSE);
+            if (((const NMLVKEYDOWN *)lp)->wVKey == VK_RETURN && g_manager.pkg.found) DoOpen();
         }
         break;
     }
@@ -1763,8 +2052,9 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
         switch (LOWORD(wp)) {
         case IDC_OPEN:          DoOpen(); return TRUE;
         case IDC_NEW:           DoNew(); return TRUE;
-        case IDC_EDIT:          DoEdit(); return TRUE;
-        case IDC_DELETE:        DoDelete(); return TRUE;
+        case IDC_STUDIO:        DoEdit(TRUE); return TRUE;
+        case IDC_EDIT:          DoEdit(FALSE); return TRUE;
+        case IDC_DELETE:        ShowActions(FALSE); return TRUE;
         case IDC_DEFAULT:       DoSetDefault(); return TRUE;
         case IDC_SC_DESKTOP:    DoDesktopShortcut(); return TRUE;
         case IDC_SC_SAVEAS:     DoSaveShortcut(); return TRUE;
@@ -1774,7 +2064,7 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
         case IDC_UNINSTALL:     DoUninstall(); return TRUE;
         case IDC_STATUS_ACTION: DoStatusAction(); return TRUE;
         case IDC_UPDATE:        DoUpdate(); return TRUE;
-        case IDC_LANGUAGE:      DoLanguage(); return TRUE;
+        case IDC_LANGUAGE:      ShowActions(TRUE); return TRUE;
         case IDCANCEL:
             /* Esc in a search box that holds text clears it. */
             if (!SessionsView_ClearSearch()) Close(dialog);
@@ -1859,6 +2149,7 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
         break;
 
     case WM_DRAWITEM:
+        if(wp==IDC_HEADING){Theme_Heading((const DRAWITEMSTRUCT *)lp,FALSE);return TRUE;}
         if (wp == IDC_SC_GROUP) {
             DrawGroupLabel((const DRAWITEMSTRUCT *)lp);
             return TRUE;
@@ -1867,6 +2158,18 @@ static INT_PTR CALLBACK MainProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp
         break;
 
     case WM_CONTEXTMENU:
+        if ((HWND)wp == g_manager.list) {
+            if (lp != -1) {
+                LVHITTESTINFO hit = {0};
+                hit.pt.x = (short)LOWORD(lp);
+                hit.pt.y = (short)HIWORD(lp);
+                ScreenToClient(g_manager.list, &hit.pt);
+                if (ListView_HitTest(g_manager.list, &hit) < 0) return TRUE;
+                ListView_SetItemState(g_manager.list, hit.iItem, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+            }
+            if (SelectedProfile()) { UpdateButtons(); ShowActions(FALSE); }
+            return TRUE;
+        }
         if (SessionsView_ContextMenu((HWND)wp, lp)) return TRUE;
         break;
 
@@ -1931,7 +2234,7 @@ int Gui_Run(GuiStart start)
     WCHAR exe[MAX_PATH];
     INT_PTR dialogResult;
 
-    if (!Install_IsInstalledCopy()) {
+    if (!PreviewBuild() && !Install_IsInstalledCopy()) {
         if (start != GUI_UNINSTALL) return Install_Run(TRUE) ? 0 : 1;
         if (Util_InstallExe(exe, ARRAYSIZE(exe)) && Util_FileExists(exe)) {
             DWORD error;
@@ -1947,8 +2250,8 @@ int Gui_Run(GuiStart start)
         return 1;
     }
 
-    g_manager.readyEvent = CreateEventW(NULL, TRUE, FALSE, MANAGER_READY_EVENT);
-    mutex = CreateMutexW(NULL, FALSE, MANAGER_MUTEX);
+    g_manager.readyEvent = CreateEventW(NULL, TRUE, FALSE, MANAGER_READY_EVENT MANAGER_SUFFIX);
+    mutex = CreateMutexW(NULL, FALSE, MANAGER_MUTEX MANAGER_SUFFIX);
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (g_manager.readyEvent) WaitForSingleObject(g_manager.readyEvent, MANAGER_READY_TIMEOUT_MS);
         existing = FindWindowW(APP_WINDOW_CLASS, NULL);
@@ -1968,8 +2271,8 @@ int Gui_Run(GuiStart start)
         return 0;
     }
 
-    Install_Repair();
-    SetCurrentProcessExplicitAppUserModelID(APP_MANAGER_AUMID);
+    if(!PreviewBuild())Install_Repair();
+    SetCurrentProcessExplicitAppUserModelID(APP_MANAGER_AUMID MANAGER_SUFFIX);
 
     controls.dwSize = sizeof controls;
     controls.dwICC = ICC_LISTVIEW_CLASSES | ICC_TREEVIEW_CLASSES | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES | ICC_LINK_CLASS;

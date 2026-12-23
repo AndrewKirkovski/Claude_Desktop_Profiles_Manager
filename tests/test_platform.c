@@ -3785,6 +3785,15 @@ static BOOL FixtureRouteSpawn(const WCHAR *exe, const WCHAR *args, DWORD *pid)
 #define Util_SelfExe FixtureRouteSelfExe
 #define Util_Spawn FixtureRouteSpawn
 #define Util_Log FixtureRouteLog
+static int fixtureChoice, fixtureSuggested, fixturePrompts;
+static int FixtureChoose(const ClaudePackage *pkg, const ProfileList *list, int suggested, BOOL auth)
+{
+    (void)pkg; (void)list; (void)auth;
+    fixtureSuggested = suggested;
+    ++fixturePrompts;
+    return fixtureChoice == -3 ? suggested : fixtureChoice;
+}
+#define Picker_Choose FixtureChoose
 #define Router_Run TestedRouter_Run
 #define Launcher_Run TestedLauncher_Run
 #define Launcher_Open TestedLauncher_Open
@@ -3803,6 +3812,7 @@ static BOOL FixtureRouteSpawn(const WCHAR *exe, const WCHAR *args, DWORD *pid)
 #undef Util_SelfExe
 #undef Util_Spawn
 #undef Util_Log
+#undef Picker_Choose
 #undef Router_Run
 #undef Launcher_Run
 #undef Launcher_Open
@@ -3823,6 +3833,7 @@ static void ResetRouteRecords(void)
 static void ResetRoute(int count)
 {
     g_routeProfileCount = count;
+    fixtureChoice = -3; fixturePrompts = 0;
     g_routeDefaultProfile = 0;
     g_routeTopmostProfile = -1;
     ZeroMemory(g_routeProfileRunning, sizeof g_routeProfileRunning);
@@ -3915,9 +3926,21 @@ static void CheckRouteTargets(void)
     g_routeSignInMinutesAgo[0] = SIGNIN_MAX_AGE_MINUTES + 5;
     g_routeSignInMinutesAgo[1] = 0;
     ResetRouteRecords();
-    Check("a sign-in started too long ago claims no link: every window gets it",
-          TestedRouter_Run(L"claude://login?code=" SIGN_IN_CODE) == 0 && g_routeLaunches == 2 && g_routeLaunchesOf[0] == 1 &&
-          g_routeLaunchesOf[1] == 1);
+    fixtureChoice = 1;
+    Check("stale sign-in has no preselection and goes only to the chosen profile",
+          TestedRouter_Run(L"claude://login?code=" SIGN_IN_CODE) == 0 && fixtureSuggested == -1 &&
+          g_routeLaunches == 1 && g_routeLaunchesOf[1] == 1);
+    ResetRoute(2);
+    fixtureChoice = -1;
+    Check("cancel opens nothing", TestedRouter_Run(L"claude://resume") == 0 && !g_routeLaunches && fixturePrompts == 1);
+    fixtureChoice = 1;
+    g_routeProfileRunning[0] = TRUE;
+    g_routeLaunchSucceeds[1] = TRUE;
+    Check("choose a closed profile over an open one", TestedRouter_Run(L"claude://resume") == 0 &&
+          g_routeLaunches == 1 && g_routeLaunchesOf[1] == 1);
+    ResetRoute(1);
+    fixtureChoice = -2;
+    Check("picker failure fails closed", TestedRouter_Run(L"claude://resume") == 1 && !g_routeLaunches);
     ResetRoute(1);
     g_routeLaunchSucceeds[0] = TRUE;
     if (Prepared("clean a link holding a quote, a space and a backslash",
@@ -3939,14 +3962,10 @@ static void CheckRouteFailures(void)
           g_routeMessages == 1 && (g_routeMessageFlags & MB_ICONMASK) == MB_ICONERROR && wcsstr(g_routeLog, L"0x80070005") != NULL);
     ResetRoute(2);
     g_routeProfileRunning[0] = g_routeProfileRunning[1] = TRUE;
-    Check("a sign-in broadcast that reaches no window returns failure, once reported",
-          TestedRouter_Run(L"claude://login?code=fixture") == 1 && g_routeMessages == 1);
-    Check("a failed broadcast tries each running window once", g_routeLaunches == 2 && g_routeWatches == 0);
-    g_routeLaunchSucceeds[1] = TRUE;
-    ResetRouteRecords();
-    Check("a sign-in broadcast that reaches one window returns success, without a message",
-          TestedRouter_Run(L"claude://login?code=fixture") == 0 && g_routeMessages == 0);
-    Check("a partial broadcast watches only the window it reached", g_routeLaunches == 2 && g_routeWatches == 1);
+    fixtureChoice = 0;
+    Check("sign-in failure cannot send the link to another account",
+          TestedRouter_Run(L"claude://login?code=fixture") == 1 && g_routeMessages == 1 &&
+          g_routeLaunches == 1 && !g_routeWatches);
 
     ResetRoute(1);
     g_routeClaudeMissing = TRUE;

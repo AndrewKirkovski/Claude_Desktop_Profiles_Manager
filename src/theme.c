@@ -242,12 +242,14 @@ static void UpdatePalette(void)
     int i;
     if (g_dark) {
         g_palette = kDark;
+        g_palette.color[THEME_FACE]=RGB(22,27,38);
+        g_palette.color[THEME_FIELD]=RGB(22,27,38);
         ReadRowColors(&g_palette, L"DarkMode_Explorer::ListView");
     } else {
         ZeroMemory(&g_palette, sizeof g_palette);
-        g_palette.color[THEME_TEXT] = GetSysColor(COLOR_WINDOWTEXT);
+        g_palette.color[THEME_TEXT] = g_highContrast?GetSysColor(COLOR_WINDOWTEXT):RGB(25,38,56);
         g_palette.color[THEME_MUTED] = g_highContrast ? GetSysColor(COLOR_GRAYTEXT) : LIGHT_MUTED;
-        g_palette.color[THEME_FACE] = GetSysColor(COLOR_3DFACE);
+        g_palette.color[THEME_FACE] = g_highContrast?GetSysColor(COLOR_3DFACE):RGB(255,255,255);
         g_palette.color[THEME_FIELD] = GetSysColor(COLOR_WINDOW);
         g_palette.color[THEME_MAIN_BLUE] = g_highContrast ? GetSysColor(COLOR_HIGHLIGHT) : LIGHT_MAIN_BLUE;
         g_palette.color[THEME_BRIGHT_BLUE] = g_highContrast ? GetSysColor(COLOR_HIGHLIGHT) : kDark.color[THEME_BRIGHT_BLUE];
@@ -765,7 +767,15 @@ static void DrawLabel(HDC dc, const WCHAR *text, HFONT font, RECT *rc, UINT form
 void Theme_DrawButton(HWND owner, HDC dc, const RECT *rc, const WCHAR *text, HFONT font, UINT state, UINT format)
 {
     RECT label = *rc;
-    ButtonFace(owner, dc, rc, state);
+    if (!g_highContrast && !(state & THEME_BUTTON_DISABLED) &&
+        (GetDlgCtrlID(owner) == IDC_OPEN ||
+         (GetDlgCtrlID(owner) == IDOK && GetDlgItem(GetParent(owner), IDC_DESTINATIONS)))) {
+        COLORREF accent = (state & THEME_BUTTON_PRESSED) ? RGB(42, 38, 125) :
+                          (state & THEME_BUTTON_HOT) ? RGB(68, 59, 182) : RGB(84, 72, 205);
+        FillRect(dc, rc, g_brush[THEME_FACE]);
+        RoundedBox(dc, rc, ScaleForWindow(owner, 6), accent, accent, 0);
+        SetTextColor(dc, RGB(255,255,255));
+    } else ButtonFace(owner, dc, rc, state);
     DrawLabel(dc, text, font, &label, format);
 }
 
@@ -1644,7 +1654,27 @@ static BOOL PaintTableRow(HWND list, HDC dc, int index)
         if ((heading.fmt & HDF_RTLREADING) || (windowExtendedStyle & WS_EX_RTLREADING)) format |= DT_RTLREADING;
         if (cell.image >= 0) ImageList_Draw(cell.images, cell.image, dc, cell.icon.left, cell.icon.top, ILD_TRANSPARENT);
         text = TableCellText(list, index, column, local, ARRAYSIZE(local));
-        DrawTextW(dc, text, -1, &cell.label, format);
+        if (column == 0 && (GetDlgCtrlID(list) == IDC_DESTINATIONS ||
+                            list == GetDlgItem(GetAncestor(list, GA_ROOT), IDC_LIST) ||
+                            GetDlgCtrlID(GetParent(list)) == IDC_LIST) && wcschr(text, L'\t')) {
+            WCHAR *status = wcschr(text, L'\t');
+            RECT title = cell.label, detail = cell.label;
+            HFONT bold = StrongOf((HFONT)GetCurrentObject(dc, OBJ_FONT));
+            HGDIOBJ normal = bold ? SelectObject(dc, bold) : NULL;
+            title.left += ScaleForWindow(list, 8);
+            title.bottom = (title.top + title.bottom) / 2;
+            detail.left = title.left;
+            detail.top = title.bottom;
+            DrawTextW(dc, text, (int)(status - text), &title, (format & ~DT_VCENTER) | DT_BOTTOM);
+            if (bold) {
+                SelectObject(dc, normal);
+                DeleteObject(bold);
+            }
+            SetTextColor(dc, !wcscmp(status + 1, TR(L"Running")) ?
+                         (g_dark ? RGB(113,225,182) : RGB(0,91,67)) : Theme_RowMuted(state));
+            DrawTextW(dc, status + 1, -1, &detail, format & ~DT_VCENTER);
+            SetTextColor(dc, textColor);
+        } else DrawTextW(dc, text, -1, &cell.label, format);
         if (text != local) HeapFree(GetProcessHeap(), 0, text);
     }
     SelectObject(dc, old);
@@ -1654,16 +1684,20 @@ static BOOL PaintTableRow(HWND list, HDC dc, int index)
 
 /* The component owns each report row's background and content in one pass;
  * the native control retains its model and all interaction notifications. */
+#include "surfaces.inc"
+
 static LRESULT ListCustomDraw(NMLVCUSTOMDRAW *customDraw)
 {
     HWND list = customDraw->nmcd.hdr.hwndFrom;
     if ((GetWindowLongW(list, GWL_STYLE) & LVS_TYPEMASK) != LVS_REPORT) return CDRF_DODEFAULT;
     if (customDraw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT;
     if (customDraw->nmcd.dwDrawStage == CDDS_POSTPAINT) {
-        PaintTableBody(list, customDraw->nmcd.hdc);
+        if(GetDlgCtrlID(list)!=IDC_LIST) PaintTableBody(list, customDraw->nmcd.hdc);
         return CDRF_DODEFAULT;
     }
-    if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT || g_highContrast || customDraw->dwItemType != LVCDI_ITEM) return CDRF_DODEFAULT;
+    if (customDraw->nmcd.dwDrawStage != CDDS_ITEMPREPAINT || customDraw->dwItemType != LVCDI_ITEM) return CDRF_DODEFAULT;
+    if(GetDlgCtrlID(list)==IDC_LIST && ProfileRow(list,customDraw->nmcd.hdc,(int)customDraw->nmcd.dwItemSpec)) return CDRF_SKIPDEFAULT;
+    if(g_highContrast)return CDRF_DODEFAULT;
     return PaintTableRow(list, customDraw->nmcd.hdc, (int)customDraw->nmcd.dwItemSpec) ? CDRF_SKIPDEFAULT : CDRF_DODEFAULT;
 }
 
@@ -2387,7 +2421,10 @@ static void PaintEditFrame(HWND edit, HDC given)
         }
         /* Native client margins and scroll-bar rectangles keep their own layout. */
         InflateRect(&window, nativeFrame, nativeFrame);
-        RoundedBox(dc, &window, CornerRadius(edit), fill, frame, g_dark ? 0 : LineWidth(edit));
+        if(GetDlgItem(GetParent(edit),2012) || GetDlgItem(GetParent(edit),IDC_P_NAME)){
+            BOOL focused=GetFocus()==edit;
+            RoundedBox(dc,&window,ScaleForWindow(edit,7),fill,focused?Accent():Edge(),focused?LineWidth(edit):1);
+        } else RoundedBox(dc, &window, CornerRadius(edit), fill, frame, g_dark ? 0 : LineWidth(edit));
         if (theme) CloseThemeData(theme);
     }
     RestoreDC(dc, saved);
@@ -2480,6 +2517,8 @@ static void FitComboRows(HWND combo)
     MeasureEveryLanguage(combo, NULL, 0, NULL, DT_SINGLELINE, 0, &tallestFont);
     rowHeight = max(metrics.tmHeight, tallestFont) + ScaleForWindow(combo, COMBO_ROW_PADDING_DIPS);
     boxHeight = metrics.tmHeight + ScaleForWindow(combo, COMBO_BOX_PADDING_DIPS);
+    if(GetDlgItem(GetParent(combo),2012) || GetDlgItem(GetParent(combo),IDC_P_NAME))
+        boxHeight=max(boxHeight,ScaleForWindow(combo,27));
     if (SendMessageW(combo, CB_GETITEMHEIGHT, 0, 0) != rowHeight) SendMessageW(combo, CB_SETITEMHEIGHT, 0, rowHeight);
     if (SendMessageW(combo, CB_GETITEMHEIGHT, (WPARAM)-1, 0) != boxHeight) SendMessageW(combo, CB_SETITEMHEIGHT, (WPARAM)-1, boxHeight);
 }
@@ -2516,6 +2555,21 @@ static void PaintDropDownList(HWND combo, HDC dc)
     else if (dropped) state = THEME_BUTTON_PRESSED;
     else if (GetPropW(combo, HOT_PROP)) state = THEME_BUTTON_HOT;
     GetClientRect(combo, &rc);
+    if(!g_highContrast && (GetDlgItem(GetParent(combo),2012)||GetDlgItem(GetParent(combo),IDC_P_NAME))){
+        int dpi=(int)GetDpiForWindow(combo);
+        RECT label=rc,arrow=rc;
+        FillSolid(dc,&rc,Theme_Color(THEME_FACE));
+        InflateRect(&rc,-1,-1);
+        RoundedBox(dc,&rc,ScaleForWindow(combo,7),Theme_Color(THEME_FIELD),
+                   state || GetFocus()==combo?Accent():Edge(),GetFocus()==combo?LineWidth(combo):1);
+        label.left+=ScaleForWindow(combo,9);
+        label.right-=ScaleForWindow(combo,30);
+        arrow.left=label.right;
+        TypeLine(dc,label,dpi,13,400,Theme_Color(THEME_TEXT),DT_NOPREFIX,text,FALSE);
+        TypeLine(dc,arrow,dpi,11,400,Theme_Color(THEME_MUTED),DT_CENTER,L"\xE70D",TRUE);
+        if(text!=local)HeapFree(GetProcessHeap(),0,text);
+        return;
+    }
     Theme_DrawDropDown(combo, dc, &rc, text, (HFONT)SendMessageW(combo, WM_GETFONT, 0, 0), state);
     if (text != local) HeapFree(GetProcessHeap(), 0, text);
     if (ShowsFocusCues(combo) && GetFocus() == combo && !(state & THEME_BUTTON_PRESSED)) {
@@ -3209,7 +3263,7 @@ static BOOL LastColumnFit(HWND list, int minimum, int column, int width, int *la
     HWND header = IsClass(list, WC_LISTVIEWW) ? ListView_GetHeader(list) : NULL;
     RECT client;
     int columnCount = header ? Header_GetItemCount(header) : 0, other, used = 0;
-    if (columnCount < 1) return FALSE;
+    if (columnCount < 1 || (GetWindowLongW(list,GWL_STYLE)&LVS_NOCOLUMNHEADER)) return FALSE;
     *last = Header_OrderToIndex(header, columnCount - 1);
     if (*last < 0 || Theme_ColumnResizeIsManual(list, *last) || ColumnDragged(list, *last)) return FALSE;
     GetClientRect(list, &client);
@@ -3281,7 +3335,10 @@ static void ViewLayout(HWND view)
     SetWindowPos(viewState->control, NULL, 0, -viewState->pos, rc.right, viewState->native ? rc.bottom : max(content, rc.bottom),
                  SWP_NOZORDER | SWP_NOACTIVATE);
     if (carried && IsClass(viewState->control, WC_LISTVIEWW)) ListView_Scroll(viewState->control, 0, carried);
-    Theme_FitLastColumn(viewState->control, 0);
+    if(IsClass(viewState->control,WC_LISTVIEWW) && GetDlgCtrlID(viewState->control)==IDC_LIST &&
+       (GetWindowLongW(viewState->control,GWL_STYLE)&LVS_NOCOLUMNHEADER))
+        Gui_LayoutProfileColumns(viewState->control);
+    else Theme_FitLastColumn(viewState->control, 0);
     PlaceHeader(view, 0);
 }
 
@@ -3820,6 +3877,14 @@ static LRESULT CALLBACK DialogSubclass(HWND dialog, UINT msg, WPARAM wp, LPARAM 
     }
     if (msg == WM_NOTIFY && ((const NMHDR *)lp)->code == NM_CUSTOMDRAW) {
         HWND from = ((const NMHDR *)lp)->hwndFrom;
+        if(!g_highContrast) {
+            int key=GetDlgCtrlID(from);
+            if(key>=2200 && key<2208 && IsCheckBox(from))return ModernButton((const NMCUSTOMDRAW *)lp,TRUE);
+            if(IsPushButton(from) && (GetDlgItem(dialog,IDC_HEADING) || GetDlgItem(dialog,2012) ||
+                GetDlgItem(dialog,IDC_PROMPT) || GetDlgItem(dialog,IDC_STUDIO) || GetDlgItem(dialog,IDC_T_TITLE) ||
+                GetDlgItem(dialog,IDC_M_TEXT) || GetDlgItem(dialog,IDC_U_KEEP)))
+                return ModernButton((const NMCUSTOMDRAW *)lp,FALSE);
+        }
         if (g_dark && IsPushButton(from)) return ButtonCustomDraw((const NMCUSTOMDRAW *)lp);
         if (g_dark && IsCheckBox(from)) return CheckBoxCustomDraw((const NMCUSTOMDRAW *)lp);
         if (IsClass(from, WC_LISTVIEWW)) return ListCustomDraw((NMLVCUSTOMDRAW *)lp);
@@ -4348,7 +4413,7 @@ static const WCHAR *const kMainFooters[MAIN_FOOTERS] = {
     L"Installing the new version\x2026"
 };
 /* The note under Set as default; its argument: the profile the regular Claude icon opens. */
-static const WCHAR kMainNote[] = L"The default profile opens claude:// links while Claude is closed.\n\nThe regular Claude icon opens \x201C%s\x201D.";
+static const WCHAR kMainNote[] = L"Choose a profile for each link.\n\nThe regular Claude icon opens \x201C%s\x201D.";
 /* The sessions details' captions the main window's minimum keeps room for (SessionsCaption). */
 static const WCHAR *const kSessionsCaptions[SESSIONS_CAPTIONS] = { L"Actions", L"Delete session everywhere\x2026" };
 
@@ -4672,6 +4737,10 @@ BOOL Theme_MainMinimum(HWND dialog, SIZE *client)
     MainBudget *budget = MainBudgetFor(dialog, FALSE);
     if (!budget || !client) return FALSE;
     *client = budget->minimum;
+    if(GetDlgItem(dialog,IDC_HEADING) && (GetWindowLongW(GetDlgItem(dialog,IDC_HEADING),GWL_STYLE)&WS_VISIBLE)){
+        client->cx=MulDiv(540,(int)budget->dpi,96);
+        client->cy=MulDiv(182,(int)budget->dpi,96);
+    }
     return TRUE;
 }
 
@@ -4791,6 +4860,29 @@ static void PlaceSessionsView(MainMoves *moves, const MainBudget *budget, const 
 
 static void PlaceMain(MainMoves *moves, const MainBudget *budget, const MainArea *area)
 {
+    HWND dialog=moves->dialog;
+    if(GetWindowLongW(GetDlgItem(dialog,IDC_HEADING),GWL_STYLE)&WS_VISIBLE) {
+        int dpi=(int)budget->dpi, unit=MulDiv(36,dpi,96),gap=MulDiv(10,dpi,96);
+        int right=area->right, left=area->left, top=budget->margin;
+        int h=unit,add=MulDiv(144,dpi,96);
+        int footerHeight=max(unit,budget->buttonHeight);
+        int footerTop=area->footerTop+budget->footerHeight-footerHeight;
+        int offset=TextLineOffset(GetDlgItem(dialog,IDC_STATUS),NULL,footerHeight);
+        int bottom=footerTop-gap;
+        int statusWidth=(GetWindowLongW(GetDlgItem(dialog,IDC_STATUS_ACTION),GWL_STYLE)&WS_VISIBLE)?budget->statusActionWidth+gap:0;
+        PlaceMainControl(moves,GetDlgItem(dialog,IDC_HEADING),left,top,area->rowWidth-add-2*unit-3*gap,h);
+        PlaceMainControl(moves,GetDlgItem(dialog,IDC_NEW),right-2*(unit+gap)-add,top,add,h);
+        PlaceMainControl(moves,GetDlgItem(dialog,IDC_SESSIONS),right-2*unit-gap,top,unit,h);
+        PlaceMainControl(moves,GetDlgItem(dialog,IDC_LANGUAGE),right-unit,top,unit,h);
+        top+=h+gap;
+        PlaceMainControl(moves,GetDlgItem(dialog,IDC_LIST),left,top,area->rowWidth,bottom-top);
+        PlaceMainControl(moves,GetDlgItem(dialog,IDC_STATUS),left,footerTop+offset,
+                         area->rowWidth-statusWidth,footerHeight-offset);
+        PlaceMainControl(moves,GetDlgItem(dialog,IDC_STATUS_ACTION),right-budget->statusActionWidth,footerTop,
+                         budget->statusActionWidth,footerHeight);
+        PlaceSessionsView(moves,budget,area);
+        return;
+    }
     PlaceMainHeader(moves, budget, area);
     PlaceProfilesView(moves, budget, area);
     PlaceShortcuts(moves, budget, area);
@@ -4816,6 +4908,8 @@ void Theme_LayoutMain(HWND dialog)
     area.footerTop = client.bottom - budget->margin - budget->footerHeight;
     area.shortcutsTop = area.footerTop - 2 * gap - area.shortcutRows * budget->buttonHeight - (area.shortcutRows - 1) * gap;
     area.bodyHeight = area.shortcutsTop - gap - budget->groupHeight - budget->sideGap - area.bodyTop;
+    if (!(GetWindowLongW(GetDlgItem(dialog, IDC_UNINSTALL), GWL_STYLE) & WS_VISIBLE))
+        area.bodyHeight = area.footerTop - budget->sideGap - area.bodyTop;
     moves.dialog = dialog;
     moves.lost = FALSE;
     moves.batch = BeginDeferWindowPos(MAIN_PLACED_CONTROLS);
@@ -4835,6 +4929,16 @@ static void FitCompactMain(HWND dialog)
     if (!budget->initialized) {
         RECT frame, size = { 0, 0, budget->minimum.cx, budget->minimum.cy };
         MONITORINFO monitor = { sizeof monitor };
+        if(GetDlgItem(dialog,IDC_HEADING)){
+            HWND list=MainViewContent(dialog,IDC_LIST);
+            int rows=ListView_GetItemCount(list);
+            RECT first;
+            int row=ListView_GetItemRect(list,0,&first,LVIR_BOUNDS)?first.bottom-first.top:ScaleForWindow(dialog,64);
+            int unit=ScaleForWindow(dialog,36);
+            size.right=ScaleForWindow(dialog,596);
+            size.bottom=2*budget->margin+unit+2*ScaleForWindow(dialog,10)+
+                        max(2,min(6,rows))*row+max(unit,budget->buttonHeight)+ScaleForWindow(dialog,2);
+        }
         budget->initialized = TRUE;
         SetDialogDpiChangeBehavior(dialog, DDC_DISABLE_ALL, DDC_DISABLE_ALL);
         if (GetWindowRect(dialog, &frame) && GetMonitorInfoW(MonitorFromWindow(dialog, MONITOR_DEFAULTTONEAREST), &monitor) &&
@@ -5102,6 +5206,7 @@ void Theme_FitDialog(HWND dialog)
     int nonclientWidth, nonclientHeight, fontHeight, flexible, left, top;
     monitor.cbSize = sizeof monitor;
     ApplyDialogFont(dialog);
+    if (GetDlgItem(dialog,2012) || GetDlgItem(dialog,IDC_PROMPT) || GetDlgItem(dialog,IDC_P_NAME)) return;
     Theme_RememberLayout(dialog);
     if (IsMainDialog(dialog)) { FitCompactMain(dialog); return; }
     if (!GetClientRect(dialog, &client) || !GetWindowRect(dialog, &window) || client.right <= 0) return;
@@ -5254,7 +5359,7 @@ INT_PTR Theme_CtlColor(UINT msg, WPARAM wp, LPARAM lp, int mutedId)
         SetBkColor(dc, g_palette.color[THEME_FACE]);
         return (INT_PTR)g_brush[THEME_FACE];
     }
-    if (!g_dark) {
+    if (g_highContrast) {
         if (!muted || msg != WM_CTLCOLORSTATIC) return FALSE;
         SetTextColor(dc, g_palette.color[THEME_MUTED]);
         SetBkMode(dc, TRANSPARENT);
@@ -5336,6 +5441,7 @@ static INT_PTR CALLBACK ShellProc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
         SetPropW(dialog, SHELL_PROP, shell);
         Localize_Window(dialog);
         ApplyDialogFont(dialog);
+        if (GetDlgItem(dialog, IDC_U_LABEL)) Theme_SetStrong(GetDlgItem(dialog, IDC_U_LABEL));
         result = shell->proc(dialog, msg, wp, shell->param);   /* laid out and filled first: then its size is known */
         Theme_FitDialog(dialog);
         CenterOnOwner(dialog);
@@ -5390,7 +5496,7 @@ typedef struct MessageBoxState {
     HICON        hicon;
 } MessageBoxState;
 
-#define MESSAGE_ICON_DIPS 32
+#define MESSAGE_ICON_DIPS 26
 
 /* A single button takes the second one's place. Theme_FitDialog grows the
  * text's row for the message (its label wraps as an edit does) and moves the
@@ -5399,10 +5505,21 @@ static void LayoutMessage(HWND dialog, const MessageBoxState *state)
 {
     HWND ok = GetDlgItem(dialog, IDOK), cancel = GetDlgItem(dialog, IDCANCEL);
     RECT slot;
+    if (!state->hicon) {
+        HWND icon = GetDlgItem(dialog, IDC_M_ICON), body = GetDlgItem(dialog, IDC_M_TEXT);
+        RECT gutter, text;
+        if (GetWindowRect(icon, &gutter) && GetWindowRect(body, &text)) {
+            MapWindowPoints(NULL, dialog, (POINT *)&gutter, 2);
+            MapWindowPoints(NULL, dialog, (POINT *)&text, 2);
+            ShowWindow(icon, SW_HIDE);
+            SetWindowPos(body, NULL, gutter.left, text.top, text.right - gutter.left, text.bottom - text.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     if (state->cancel || !GetWindowRect(cancel, &slot)) return;
     MapWindowPoints(NULL, dialog, (POINT *)&slot, 2);
     ShowWindow(cancel, SW_HIDE);
-    SetWindowPos(ok, NULL, slot.left, slot.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    SetWindowPos(ok, NULL, slot.left, slot.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 static void SetMessageIcon(HWND dialog, MessageBoxState *state)
@@ -5422,13 +5539,14 @@ static INT_PTR CALLBACK MessageProc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
     case WM_INITDIALOG:
         state = (MessageBoxState *)lp;
         SetWindowLongPtrW(dialog, DWLP_USER, lp);
-        SetWindowTextW(dialog, APP_NAME);
+        SetWindowTextW(dialog, HANDLER_NAME);
         SetDlgItemTextW(dialog, IDC_M_TEXT, state->text);
         SetDlgItemTextW(dialog, IDOK, state->ok);
         if (state->cancel) SetDlgItemTextW(dialog, IDCANCEL, state->cancel);
         SetMessageIcon(dialog, state);
         LayoutMessage(dialog, state);
-        SetForegroundWindow(dialog);   /* a question is always in front, even when its owner is not */
+        /* Let the normal modal owner chain handle activation. A background
+         * watcher can also report an error here while another app is active. */
         if (state->cancel && state->defaultCancel) {
             SendMessageW(dialog, DM_SETDEFID, IDCANCEL, 0);
             SetFocus(GetDlgItem(dialog, IDCANCEL));
